@@ -53,6 +53,9 @@ func main() {
 		imagePlatform            = fs.String("image-platform", "linux/amd64", "the platform that will be specified when pulling the base image. must match with all configured platformd hosts e.g. linux/amd64") //nolint:lll
 		checkJobTimeout          = fs.Duration("checkpoint-job-timeout", 5*time.Minute, "when to abort the checkpointing job")                                                                                    //nolint:lll
 		checkStatusCheckInterval = fs.Duration("checkpoint-status-check-interval", 3*time.Second, "how often the status check endpoint for a checkpoint should be called")                                        //nolint:lll
+		serverAPIEndpoint        = fs.String("server-api-endpoint", "", "base url of the control plane server api used to manage minigame servers")                                                               //nolint:lll
+		instanceJobTimeout       = fs.Duration("instance-job-timeout", 5*time.Minute, "when to abort the create instance job")                                                                                    //nolint:lll
+		instanceStatusInterval   = fs.Duration("instance-status-check-interval", 3*time.Second, "how often the server status should be checked while creating an instance")                                       //nolint:lll
 		bucket                   = fs.String("bucket", "explorer-data", "bucket to use for storing change sets and backend for content-addressable storage")                                                      //nolint:lll
 		accessKey                = fs.String("access-key", "", "access key to use for accessing the bucket")                                                                                                      //nolint:lll
 		secretKey                = fs.String("secret-key", "", "secret key to use for accessing the bucket")                                                                                                      //nolint:lll
@@ -72,6 +75,7 @@ func main() {
 		packTextureDir           = fs.String("resource-pack-texture-dir", "", "path inside the resource pack to the directory where the textures will live. e.g. assets/mynamespace/textures/item") //nolint:lll
 		changeSetTarballMaxSize  = fs.Uint64("change-set-tarball-max-size", 1073741824, "the maximum allowed size in bytes of the change set tarball")                                              //nolint:lll
 		archiveInterval          = fs.Duration("archive-interval", 3*time.Minute, "in what interval the deleted chunks and flavors should be archived")                                             //nolint:lll
+		checkInstancesInterval   = fs.Duration("check-instances-interval", 3*time.Minute, "in what interval running instances are checked against the server api")                                  //nolint:lll
 		disableTracing           = fs.Bool("disable-tracing", false, "disable open telemetry tracing")                                                                                              //nolint:lll
 	)
 	if err := ff.Parse(fs, os.Args[1:],
@@ -95,6 +99,9 @@ func main() {
 			ImagePlatform:                 *imagePlatform,
 			CheckpointJobTimeout:          *checkJobTimeout,
 			CheckpointStatusCheckInterval: *checkStatusCheckInterval,
+			ServerAPIEndpoint:             *serverAPIEndpoint,
+			InstanceJobTimeout:            *instanceJobTimeout,
+			InstanceStatusCheckInterval:   *instanceStatusInterval,
 			Bucket:                        *bucket,
 			AccessKey:                     *accessKey,
 			SecretKey:                     *secretKey,
@@ -114,6 +121,7 @@ func main() {
 			ResourcePackTextureDir:        *packTextureDir,
 			ChangeSetTarballMaxSizeBytes:  *changeSetTarballMaxSize,
 			ArchiveInterval:               *archiveInterval,
+			CheckInstancesInterval:        *checkInstancesInterval,
 			DisableTracing:                *disableTracing,
 		}
 		ctx    = context.Background()

@@ -51,6 +51,7 @@ import (
 	"github.com/spacechunks/explorer/controlplane/job"
 	"github.com/spacechunks/explorer/controlplane/node"
 	"github.com/spacechunks/explorer/controlplane/postgres"
+	"github.com/spacechunks/explorer/controlplane/serverapi"
 	"github.com/spacechunks/explorer/controlplane/user"
 	"github.com/spacechunks/explorer/controlplane/worker"
 	"github.com/spacechunks/explorer/internal/image"
@@ -140,6 +141,8 @@ func (s *Server) Run(ctx context.Context) error {
 		imgService = image.NewService(s.logger, s.cfg.OCIRegistryUser, s.cfg.OCIRegistryPass, s.cfg.ImageCacheDir)
 	)
 
+	serverClient := serverapi.NewClient(s.cfg.ServerAPIEndpoint)
+
 	riverClient, err := CreateRiverClient(
 		s.logger,
 		db,
@@ -150,6 +153,7 @@ func (s *Server) Run(ctx context.Context) error {
 		db,
 		s.cfg.ResourcePackBuildInterval,
 		s.cfg.ArchiveInterval,
+		s.cfg.CheckInstancesInterval,
 		worker.CreateImageWorkerConfig{
 			ImagePlatform: s.cfg.ImagePlatform,
 		},
@@ -166,6 +170,12 @@ func (s *Server) Run(ctx context.Context) error {
 			ItemDir:           s.cfg.ResourcePackItemDir,
 			TextureDir:        s.cfg.ResourcePackTextureDir,
 		},
+		worker.CreateInstanceWorkerConfig{
+			Timeout:             s.cfg.InstanceJobTimeout,
+			StatusCheckInterval: s.cfg.InstanceStatusCheckInterval,
+			RegistryEndpoint:    s.cfg.OCIRegistry,
+		},
+		serverClient,
 		db,
 		db,
 	)
@@ -383,9 +393,12 @@ func CreateRiverClient(
 	jobClient job.Client,
 	packBuildInterval time.Duration,
 	archiveInterval time.Duration,
+	checkInstancesInterval time.Duration,
 	imgWorkerCfg worker.CreateImageWorkerConfig,
 	checkWorkerCfg worker.CreateCheckpointWorkerConfig,
 	packWorkerCfg worker.CreateResourcePackWorkerConfig,
+	insWorkerCfg worker.CreateInstanceWorkerConfig,
+	serverClient serverapi.Client,
 	insRepo instance.Repository,
 	archiveRepo chunk.ArchiveRepository,
 ) (*river.Client[pgx.Tx], error) {
@@ -427,6 +440,17 @@ func CreateRiverClient(
 		return nil, fmt.Errorf("add create checkpoint worker: %w", err)
 	}
 
+	insWorker := worker.NewCreateInstanceWorker(
+		logger.With("component", "instance-worker"),
+		insRepo,
+		serverClient,
+		insWorkerCfg,
+	)
+
+	if err := river.AddWorkerSafely[job.CreateInstance](workers, insWorker); err != nil {
+		return nil, fmt.Errorf("add create instance worker: %w", err)
+	}
+
 	archiveWorker := worker.NewArchiveWorker(
 		logger.With("component", "archive-worker"),
 		chunkRepo,
@@ -436,6 +460,16 @@ func CreateRiverClient(
 
 	if err := river.AddWorkerSafely[job.Archive](workers, archiveWorker); err != nil {
 		return nil, fmt.Errorf("add create archive worker: %w", err)
+	}
+
+	checkInsWorker := worker.NewCheckInstancesWorker(
+		logger.With("component", "check-instances-worker"),
+		insRepo,
+		serverClient,
+	)
+
+	if err := river.AddWorkerSafely[job.CheckInstances](workers, checkInsWorker); err != nil {
+		return nil, fmt.Errorf("add check instances worker: %w", err)
 	}
 
 	riverClient, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
@@ -450,6 +484,9 @@ func CreateRiverClient(
 			}, &river.PeriodicJobOpts{RunOnStart: true}),
 			river.NewPeriodicJob(river.PeriodicInterval(archiveInterval), func() (river.JobArgs, *river.InsertOpts) {
 				return job.Archive{}, nil
+			}, &river.PeriodicJobOpts{RunOnStart: true}),
+			river.NewPeriodicJob(river.PeriodicInterval(checkInstancesInterval), func() (river.JobArgs, *river.InsertOpts) {
+				return job.CheckInstances{}, nil
 			}, &river.PeriodicJobOpts{RunOnStart: true}),
 		},
 		Workers:     workers,

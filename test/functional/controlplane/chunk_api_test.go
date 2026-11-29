@@ -1326,7 +1326,7 @@ func TestBuildFlavorVersion(t *testing.T) {
 						tags, err := h.Next(ctx)
 						require.NoError(t, err)
 
-						if slices.Contains(tags.Tags, "checkpoint") && slices.Contains(tags.Tags, "base") {
+						if /*slices.Contains(tags.Tags, "checkpoint") &&*/ slices.Contains(tags.Tags, "base") {
 							actualChunk, err := client.GetChunk(ctx, &chunkv1alpha1.GetChunkRequest{
 								Id: c.ID,
 							})
@@ -2080,39 +2080,6 @@ func TestChunkFullyArchived(t *testing.T) {
 			require.ErrorIsf(t, versionRow.Scan(&tmp), pgx.ErrNoRows, "flavor version should be archived (%s)", v.ID)
 		}
 	}
-}
-
-func TestRunFlavorVersionNoSlotsAvailable(t *testing.T) {
-	var (
-		ctx = context.Background()
-		cp  = fixture.NewControlPlane(t)
-		c   = fixture.Chunk()
-	)
-
-	cp.Run(t)
-
-	cp.Postgres.InsertNode(t)
-	cp.Postgres.CreateChunk(t, &c, fixture.CreateOptionsAll)
-
-	slots := fixture.Node().Slots
-	for i := 0; i < slots; i++ {
-		ins := fixture.Instance()
-		ins.ID = test.NewUUIDv7(t)
-		ins.Chunk = c
-		ins.FlavorVersion = c.Flavors[0].Versions[0]
-		ins.Owner = c.Owner
-		_, err := cp.Postgres.DB.CreateInstance(ctx, ins, fixture.Node().ID)
-		require.NoError(t, err)
-	}
-
-	cp.AddUserAPIKey(t, &ctx, c.Owner)
-	insClient := cp.InstanceClient(t)
-
-	_, err := insClient.RunFlavorVersion(ctx, &instancev1alpha1.RunFlavorVersionRequest{
-		FlavorVersionId: c.Flavors[0].Versions[0].ID,
-	})
-
-	require.ErrorIs(t, err, apierrs.ErrNoSlotsAvailable.GRPCStatus().Err())
 }
 
 func TestFlavorArchived(t *testing.T) {

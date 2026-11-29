@@ -19,7 +19,6 @@
 package resource
 
 import (
-	"net/netip"
 	"time"
 
 	"github.com/spacechunks/explorer/internal/file"
@@ -119,19 +118,31 @@ type Instance struct {
 	Chunk         Chunk
 	FlavorVersion FlavorVersion
 	Flavor        Flavor
-	Address       netip.Addr
+	Address       string
 	State         InstanceState
 	Port          *uint16
 	Owner         User
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 	OrderedBy     string
+
+	// ServerID is the id of the server returned by the server api
+	// (see controlplane/serverapi). it is nil until the server has
+	// been created.
+	ServerID *string
 }
 
 type InstanceStatusReport struct {
 	InstanceID string
 	State      InstanceState
 	Port       uint16
+}
+
+// InstanceServerRef associates an instance with the id of the server
+// created for it via the server api (see controlplane/serverapi).
+type InstanceServerRef struct {
+	InstanceID string
+	ServerID   string
 }
 
 type InstanceState string
