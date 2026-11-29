@@ -235,6 +235,7 @@ type Instance struct {
 	OwnerID         string
 	OrderedBy       string
 	Address         pgtype.Text
+	ServerID        *string
 }
 
 type MinecraftVersion struct {

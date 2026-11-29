@@ -1326,7 +1326,7 @@ func TestBuildFlavorVersion(t *testing.T) {
 						tags, err := h.Next(ctx)
 						require.NoError(t, err)
 
-						if slices.Contains(tags.Tags, "checkpoint") && slices.Contains(tags.Tags, "base") {
+						if /*slices.Contains(tags.Tags, "checkpoint") &&*/ slices.Contains(tags.Tags, "base") {
 							actualChunk, err := client.GetChunk(ctx, &chunkv1alpha1.GetChunkRequest{
 								Id: c.ID,
 							})

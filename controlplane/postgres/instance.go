@@ -123,6 +123,7 @@ func (db *DB) ListInstances(ctx context.Context, pageSize int, afterID *string) 
 				CreatedAt: row.Instance.CreatedAt.UTC(),
 				UpdatedAt: row.Instance.UpdatedAt.UTC(),
 				OrderedBy: row.Instance.OrderedBy,
+				ServerID:  row.Instance.ServerID,
 				Chunk: resource.Chunk{
 					ID:          row.Chunk.ID,
 					Name:        row.Chunk.Name,
@@ -226,6 +227,47 @@ func (db *DB) UpdateInstance(ctx context.Context, id string, address string, por
 	return nil
 }
 
+// UpdateInstanceServerID updates the server id of the instance with the given id.
+func (db *DB) UpdateInstanceServerID(ctx context.Context, id string, serverID string) error {
+	if err := db.do(ctx, func(q *query.Queries) error {
+		return q.UpdateInstanceServerID(ctx, query.UpdateInstanceServerIDParams{
+			ServerID: &serverID,
+			ID:       id,
+		})
+	}); err != nil {
+		return fmt.Errorf("update instance server id: %w", err)
+	}
+
+	return nil
+}
+
+// ListRunningInstancesWithServerID returns the id and server id of all
+// instances that are in [resource.InstanceStateRunning] state and have a
+// server id assigned.
+func (db *DB) ListRunningInstancesWithServerID(ctx context.Context) ([]resource.InstanceServerRef, error) {
+	var ret []resource.InstanceServerRef
+	if err := db.do(ctx, func(q *query.Queries) error {
+		rows, err := q.ListRunningInstancesWithServerID(ctx, query.InstanceState(resource.InstanceStateRunning))
+		if err != nil {
+			return err
+		}
+
+		ret = make([]resource.InstanceServerRef, 0, len(rows))
+		for _, r := range rows {
+			ret = append(ret, resource.InstanceServerRef{
+				InstanceID: r.ID,
+				ServerID:   *r.ServerID,
+			})
+		}
+
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	return ret, nil
+}
+
 // ApplyStatusReports updates instances rows that are not in [instance.InstanceStateDeleted] state.
 // all other instances will be removed from the table.
 func (db *DB) ApplyStatusReports(ctx context.Context, reports []resource.InstanceStatusReport) error {
@@ -314,6 +356,7 @@ func (db *DB) getInstanceByID(ctx context.Context, q *query.Queries, id string) 
 		CreatedAt: row.Instance.CreatedAt.UTC(),
 		UpdatedAt: row.Instance.UpdatedAt.UTC(),
 		OrderedBy: row.Instance.OrderedBy,
+		ServerID:  row.Instance.ServerID,
 		Chunk: resource.Chunk{
 			ID:          row.Chunk.ID,
 			Name:        row.Chunk.Name,

@@ -153,6 +153,7 @@ func (s *Server) Run(ctx context.Context) error {
 		db,
 		s.cfg.ResourcePackBuildInterval,
 		s.cfg.ArchiveInterval,
+		s.cfg.CheckInstancesInterval,
 		worker.CreateImageWorkerConfig{
 			ImagePlatform: s.cfg.ImagePlatform,
 		},
@@ -392,6 +393,7 @@ func CreateRiverClient(
 	jobClient job.Client,
 	packBuildInterval time.Duration,
 	archiveInterval time.Duration,
+	checkInstancesInterval time.Duration,
 	imgWorkerCfg worker.CreateImageWorkerConfig,
 	checkWorkerCfg worker.CreateCheckpointWorkerConfig,
 	packWorkerCfg worker.CreateResourcePackWorkerConfig,
@@ -460,6 +462,16 @@ func CreateRiverClient(
 		return nil, fmt.Errorf("add create archive worker: %w", err)
 	}
 
+	checkInsWorker := worker.NewCheckInstancesWorker(
+		logger.With("component", "check-instances-worker"),
+		insRepo,
+		serverClient,
+	)
+
+	if err := river.AddWorkerSafely[job.CheckInstances](workers, checkInsWorker); err != nil {
+		return nil, fmt.Errorf("add check instances worker: %w", err)
+	}
+
 	riverClient, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Queues: map[string]river.QueueConfig{
 			river.QueueDefault: {
@@ -472,6 +484,9 @@ func CreateRiverClient(
 			}, &river.PeriodicJobOpts{RunOnStart: true}),
 			river.NewPeriodicJob(river.PeriodicInterval(archiveInterval), func() (river.JobArgs, *river.InsertOpts) {
 				return job.Archive{}, nil
+			}, &river.PeriodicJobOpts{RunOnStart: true}),
+			river.NewPeriodicJob(river.PeriodicInterval(checkInstancesInterval), func() (river.JobArgs, *river.InsertOpts) {
+				return job.CheckInstances{}, nil
 			}, &river.PeriodicJobOpts{RunOnStart: true}),
 		},
 		Workers:     workers,

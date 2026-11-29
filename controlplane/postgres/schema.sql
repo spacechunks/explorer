@@ -1,7 +1,7 @@
 \restrict dbmate
 
 -- Dumped from database version 17.2 (Debian 17.2-1.pgdg120+1)
--- Dumped by pg_dump version 18.6
+-- Dumped by pg_dump version 17.12 (Ubuntu 17.12-1.pgdg24.04+1)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -209,7 +209,8 @@ CREATE TABLE public.instances (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     owner_id uuid NOT NULL,
     ordered_by character varying(100) DEFAULT ''::character varying NOT NULL,
-    address text
+    address text,
+    server_id uuid
 );
 
 
@@ -461,6 +462,14 @@ ALTER TABLE ONLY public.flavors
 
 ALTER TABLE ONLY public.instances
     ADD CONSTRAINT instances_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: instances instances_server_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.instances
+    ADD CONSTRAINT instances_server_id_key UNIQUE (server_id);
 
 
 --
@@ -719,4 +728,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260816181957'),
     ('20260825133124'),
     ('20261128183911'),
-    ('20261128184358');
+    ('20261128184358'),
+    ('20261128214120');

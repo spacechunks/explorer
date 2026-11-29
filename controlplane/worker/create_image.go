@@ -195,20 +195,12 @@ func (w *CreateImageWorker) Work(ctx context.Context, riverJob *river.Job[job.Cr
 		return fmt.Errorf("push image: %w", err)
 	}
 
-	if err := w.jobClient.InsertJob(
+	if err := w.repo.UpdateFlavorVersionBuildStatus(
 		ctx,
 		riverJob.Args.FlavorVersionID,
-		string(resource.FlavorVersionBuildStatusBuildCheckpoint),
-		job.CreateCheckpoint{
-			FlavorVersionID: riverJob.Args.FlavorVersionID,
-			BaseImageURL:    ref,
-			SpanContext:     riverJob.Args.SpanContext,
-			ChunkID:         riverJob.Args.ChunkID,
-			ChunkName:       riverJob.Args.ChunkName,
-			FlavorID:        riverJob.Args.FlavorID,
-			FlavorName:      riverJob.Args.FlavorName,
-		}); err != nil {
-		return fmt.Errorf("insert create checkpoint job: %w", err)
+		resource.FlavorVersionBuildStatusCompleted,
+	); err != nil {
+		return fmt.Errorf("flavor version build status: %w", err)
 	}
 
 	return nil

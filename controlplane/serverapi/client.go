@@ -22,11 +22,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 )
+
+// ErrServerNotFound is returned by [Client.GetServer] when the server api
+// responds with a 404, i.e. the server does not (or no longer) exist.
+var ErrServerNotFound = errors.New("server not found")
 
 type State string
 
@@ -119,7 +124,10 @@ func (c *httpClient) CreateServer(ctx context.Context, name string, flavorID str
 
 func (c *httpClient) GetServer(ctx context.Context, id string) (Status, error) {
 	var resp getServerResponse
-	if _, err := c.do(ctx, http.MethodGet, "/server/v1alpha1/servers/"+id, nil, &resp); err != nil {
+	if statusCode, err := c.do(ctx, http.MethodGet, "/server/v1alpha1/servers/"+id, nil, &resp); err != nil {
+		if statusCode == http.StatusNotFound {
+			return Status{}, ErrServerNotFound
+		}
 		return Status{}, err
 	}
 

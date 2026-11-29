@@ -301,6 +301,64 @@ func (_c *MockInstanceRepository_ListInstances_Call) RunAndReturn(run func(conte
 	return _c
 }
 
+// ListRunningInstancesWithServerID provides a mock function with given fields: ctx
+func (_m *MockInstanceRepository) ListRunningInstancesWithServerID(ctx context.Context) ([]resource.InstanceServerRef, error) {
+	ret := _m.Called(ctx)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListRunningInstancesWithServerID")
+	}
+
+	var r0 []resource.InstanceServerRef
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context) ([]resource.InstanceServerRef, error)); ok {
+		return rf(ctx)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context) []resource.InstanceServerRef); ok {
+		r0 = rf(ctx)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]resource.InstanceServerRef)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context) error); ok {
+		r1 = rf(ctx)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MockInstanceRepository_ListRunningInstancesWithServerID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListRunningInstancesWithServerID'
+type MockInstanceRepository_ListRunningInstancesWithServerID_Call struct {
+	*mock.Call
+}
+
+// ListRunningInstancesWithServerID is a helper method to define mock.On call
+//   - ctx context.Context
+func (_e *MockInstanceRepository_Expecter) ListRunningInstancesWithServerID(ctx interface{}) *MockInstanceRepository_ListRunningInstancesWithServerID_Call {
+	return &MockInstanceRepository_ListRunningInstancesWithServerID_Call{Call: _e.mock.On("ListRunningInstancesWithServerID", ctx)}
+}
+
+func (_c *MockInstanceRepository_ListRunningInstancesWithServerID_Call) Run(run func(ctx context.Context)) *MockInstanceRepository_ListRunningInstancesWithServerID_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context))
+	})
+	return _c
+}
+
+func (_c *MockInstanceRepository_ListRunningInstancesWithServerID_Call) Return(_a0 []resource.InstanceServerRef, _a1 error) *MockInstanceRepository_ListRunningInstancesWithServerID_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MockInstanceRepository_ListRunningInstancesWithServerID_Call) RunAndReturn(run func(context.Context) ([]resource.InstanceServerRef, error)) *MockInstanceRepository_ListRunningInstancesWithServerID_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // UpdateInstance provides a mock function with given fields: ctx, id, address, port
 func (_m *MockInstanceRepository) UpdateInstance(ctx context.Context, id string, address string, port uint16) error {
 	ret := _m.Called(ctx, id, address, port)
@@ -346,6 +404,54 @@ func (_c *MockInstanceRepository_UpdateInstance_Call) Return(_a0 error) *MockIns
 }
 
 func (_c *MockInstanceRepository_UpdateInstance_Call) RunAndReturn(run func(context.Context, string, string, uint16) error) *MockInstanceRepository_UpdateInstance_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UpdateInstanceServerID provides a mock function with given fields: ctx, id, serverID
+func (_m *MockInstanceRepository) UpdateInstanceServerID(ctx context.Context, id string, serverID string) error {
+	ret := _m.Called(ctx, id, serverID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateInstanceServerID")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, string, string) error); ok {
+		r0 = rf(ctx, id, serverID)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// MockInstanceRepository_UpdateInstanceServerID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateInstanceServerID'
+type MockInstanceRepository_UpdateInstanceServerID_Call struct {
+	*mock.Call
+}
+
+// UpdateInstanceServerID is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id string
+//   - serverID string
+func (_e *MockInstanceRepository_Expecter) UpdateInstanceServerID(ctx interface{}, id interface{}, serverID interface{}) *MockInstanceRepository_UpdateInstanceServerID_Call {
+	return &MockInstanceRepository_UpdateInstanceServerID_Call{Call: _e.mock.On("UpdateInstanceServerID", ctx, id, serverID)}
+}
+
+func (_c *MockInstanceRepository_UpdateInstanceServerID_Call) Run(run func(ctx context.Context, id string, serverID string)) *MockInstanceRepository_UpdateInstanceServerID_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(string), args[2].(string))
+	})
+	return _c
+}
+
+func (_c *MockInstanceRepository_UpdateInstanceServerID_Call) Return(_a0 error) *MockInstanceRepository_UpdateInstanceServerID_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *MockInstanceRepository_UpdateInstanceServerID_Call) RunAndReturn(run func(context.Context, string, string) error) *MockInstanceRepository_UpdateInstanceServerID_Call {
 	_c.Call.Return(run)
 	return _c
 }

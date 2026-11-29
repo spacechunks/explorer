@@ -141,3 +141,10 @@ type Archive struct {
 func (Archive) Kind() string {
 	return "archive"
 }
+
+type CheckInstances struct {
+}
+
+func (CheckInstances) Kind() string {
+	return "check_instances"
+}

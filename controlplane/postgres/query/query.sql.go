@@ -871,7 +871,7 @@ SELECT
     c.id, c.name, c.description, c.tags, c.created_at, c.updated_at, c.owner_id, c.thumbnail_hash, c.thumbnail_updated_at, c.deleted_at,
     f.id, f.chunk_id, f.name, f.created_at, f.updated_at, f.deleted_at,
     u.id, u.nickname, u.created_at, u.updated_at, u.idp_id,
-    i.id, i.flavor_version_id, i.port, i.state, i.created_at, i.updated_at, i.owner_id, i.ordered_by, i.address
+    i.id, i.flavor_version_id, i.port, i.state, i.created_at, i.updated_at, i.owner_id, i.ordered_by, i.address, i.server_id
 FROM instances i
     JOIN flavor_versions v ON i.flavor_version_id = v.id
     JOIN flavors f ON f.id = v.flavor_id
@@ -941,6 +941,7 @@ func (q *Queries) GetInstance(ctx context.Context, id string) ([]GetInstanceRow,
 			&i.Instance.OwnerID,
 			&i.Instance.OrderedBy,
 			&i.Instance.Address,
+			&i.Instance.ServerID,
 		); err != nil {
 			return nil, err
 		}
@@ -1231,7 +1232,7 @@ SELECT
     c.id, c.name, c.description, c.tags, c.created_at, c.updated_at, c.owner_id, c.thumbnail_hash, c.thumbnail_updated_at, c.deleted_at,
     f.id, f.chunk_id, f.name, f.created_at, f.updated_at, f.deleted_at,
     u.id, u.nickname, u.created_at, u.updated_at, u.idp_id,
-    i.id, i.flavor_version_id, i.port, i.state, i.created_at, i.updated_at, i.owner_id, i.ordered_by, i.address
+    i.id, i.flavor_version_id, i.port, i.state, i.created_at, i.updated_at, i.owner_id, i.ordered_by, i.address, i.server_id
 FROM instances i
     JOIN paged_instances pi ON pi.id = i.id
     JOIN flavor_versions v ON i.flavor_version_id = v.id
@@ -1307,7 +1308,37 @@ func (q *Queries) ListInstancesWithPagination(ctx context.Context, arg ListInsta
 			&i.Instance.OwnerID,
 			&i.Instance.OrderedBy,
 			&i.Instance.Address,
+			&i.Instance.ServerID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunningInstancesWithServerID = `-- name: ListRunningInstancesWithServerID :many
+SELECT id, server_id FROM instances WHERE server_id IS NOT NULL AND state = $1
+`
+
+type ListRunningInstancesWithServerIDRow struct {
+	ID       string
+	ServerID *string
+}
+
+func (q *Queries) ListRunningInstancesWithServerID(ctx context.Context, state InstanceState) ([]ListRunningInstancesWithServerIDRow, error) {
+	rows, err := q.db.Query(ctx, listRunningInstancesWithServerID, state)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRunningInstancesWithServerIDRow
+	for rows.Next() {
+		var i ListRunningInstancesWithServerIDRow
+		if err := rows.Scan(&i.ID, &i.ServerID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1458,6 +1489,23 @@ type UpdateInstanceParams struct {
 
 func (q *Queries) UpdateInstance(ctx context.Context, arg UpdateInstanceParams) error {
 	_, err := q.db.Exec(ctx, updateInstance, arg.Address, arg.Port, arg.ID)
+	return err
+}
+
+const updateInstanceServerID = `-- name: UpdateInstanceServerID :exec
+UPDATE instances SET
+    server_id = $1,
+    updated_at = now()
+WHERE id = $2
+`
+
+type UpdateInstanceServerIDParams struct {
+	ServerID *string
+	ID       string
+}
+
+func (q *Queries) UpdateInstanceServerID(ctx context.Context, arg UpdateInstanceServerIDParams) error {
+	_, err := q.db.Exec(ctx, updateInstanceServerID, arg.ServerID, arg.ID)
 	return err
 }
 

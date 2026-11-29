@@ -75,6 +75,7 @@ func main() {
 		packTextureDir           = fs.String("resource-pack-texture-dir", "", "path inside the resource pack to the directory where the textures will live. e.g. assets/mynamespace/textures/item") //nolint:lll
 		changeSetTarballMaxSize  = fs.Uint64("change-set-tarball-max-size", 1073741824, "the maximum allowed size in bytes of the change set tarball")                                              //nolint:lll
 		archiveInterval          = fs.Duration("archive-interval", 3*time.Minute, "in what interval the deleted chunks and flavors should be archived")                                             //nolint:lll
+		checkInstancesInterval   = fs.Duration("check-instances-interval", 3*time.Minute, "in what interval running instances are checked against the server api")                                  //nolint:lll
 		disableTracing           = fs.Bool("disable-tracing", false, "disable open telemetry tracing")                                                                                              //nolint:lll
 	)
 	if err := ff.Parse(fs, os.Args[1:],
@@ -120,6 +121,7 @@ func main() {
 			ResourcePackTextureDir:        *packTextureDir,
 			ChangeSetTarballMaxSizeBytes:  *changeSetTarballMaxSize,
 			ArchiveInterval:               *archiveInterval,
+			CheckInstancesInterval:        *checkInstancesInterval,
 			DisableTracing:                *disableTracing,
 		}
 		ctx    = context.Background()

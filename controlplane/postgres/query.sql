@@ -262,6 +262,15 @@ UPDATE instances SET
     updated_at = now()
 WHERE id = $3;
 
+-- name: UpdateInstanceServerID :exec
+UPDATE instances SET
+    server_id = $1,
+    updated_at = now()
+WHERE id = $2;
+
+-- name: ListRunningInstancesWithServerID :many
+SELECT id, server_id FROM instances WHERE server_id IS NOT NULL AND state = $1;
+
 -- name: BulkDeleteInstances :batchexec
 DELETE FROM instances WHERE id = $1;
 

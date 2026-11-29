@@ -42,110 +42,238 @@ import (
 const registryEndpoint = "registry.example.com"
 
 func TestCreateInstanceWorker(t *testing.T) {
-	tests := []struct {
-		name    string
-		timeout time.Duration
-		state   serverapi.State
-		err     error
-		attempt int
-		// 0 means no attempts have been made yet, which is the
-		// correct default for most test cases.
-		maxAttempts int
-	}{
-		{
-			name:    "works",
-			timeout: 10 * time.Second,
-			state:   serverapi.StateRunning,
+	var (
+		ctx, cancel      = context.WithTimeout(context.Background(), 10*time.Second)
+		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
+		mockInsRepo      = mock.NewMockInstanceRepository(t)
+		mockServerClient = mock.NewMockServerapiClient(t)
+		ins              = fixture.Instance()
+		serverID         = "server-id"
+		port             = uint16(25565)
+		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
+	)
+	defer cancel()
+
+	mockInsRepo.EXPECT().
+		GetInstanceByID(mocky.Anything, ins.ID).
+		Return(ins, nil)
+
+	mockServerClient.EXPECT().
+		CreateServer(mocky.Anything, ins.ID, image).
+		Return(serverID, nil)
+
+	mockInsRepo.EXPECT().
+		UpdateInstanceServerID(mocky.Anything, ins.ID, serverID).
+		Return(nil)
+
+	mockServerClient.EXPECT().
+		GetServer(mocky.Anything, serverID).
+		Return(serverapi.Status{
+			State: serverapi.StateRunning,
+			Network: &serverapi.Network{
+				Address: "10.0.0.1",
+				Port:    port,
+			},
+		}, nil)
+
+	mockInsRepo.EXPECT().
+		UpdateInstance(mocky.Anything, ins.ID, "10.0.0.1", port).
+		Return(nil)
+
+	mockInsRepo.EXPECT().
+		ApplyStatusReports(mocky.Anything, []resource.InstanceStatusReport{
+			{
+				InstanceID: ins.ID,
+				State:      resource.InstanceStateRunning,
+				Port:       port,
+			},
+		}).
+		Return(nil)
+
+	w := worker.NewCreateInstanceWorker(
+		logger,
+		mockInsRepo,
+		mockServerClient,
+		worker.CreateInstanceWorkerConfig{
+			Timeout:             10 * time.Second,
+			StatusCheckInterval: 5 * time.Millisecond,
+			RegistryEndpoint:    registryEndpoint,
 		},
-		{
-			name:        "job timeout exceeded",
-			timeout:     30 * time.Millisecond,
-			state:       serverapi.StateCreating,
-			err:         context.DeadlineExceeded,
-			attempt:     1,
-			maxAttempts: 1,
+	)
+
+	riverJob := &river.Job[job.CreateInstance]{
+		JobRow: &rivertype.JobRow{},
+		Args: job.CreateInstance{
+			InstanceID: ins.ID,
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), tt.timeout)
-			defer cancel()
 
-			var (
-				logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
-				mockInsRepo      = mock.NewMockInstanceRepository(t)
-				mockServerClient = mock.NewMockServerapiClient(t)
-				ins              = fixture.Instance()
-				serverID         = "server-id"
-				port             = uint16(25565)
-				image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
-			)
+	err := w.Work(ctx, riverJob)
+	require.NoError(t, err)
+}
 
-			mockInsRepo.EXPECT().
-				GetInstanceByID(mocky.Anything, ins.ID).
-				Return(ins, nil)
+// if the job's context is done (e.g. because the job timed out) before the
+// server reaches a terminal state, the worker must clean up both the server
+// (via the server api) and, once attempts are exhausted, the instance row
+// itself (via ApplyStatusReports with [resource.InstanceStateDeleted]).
+func TestCreateInstanceWorkerJobTimeoutExceeded(t *testing.T) {
+	var (
+		ctx, cancel      = context.WithTimeout(context.Background(), 30*time.Millisecond)
+		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
+		mockInsRepo      = mock.NewMockInstanceRepository(t)
+		mockServerClient = mock.NewMockServerapiClient(t)
+		ins              = fixture.Instance()
+		serverID         = "server-id"
+		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
+	)
+	defer cancel()
 
-			mockServerClient.EXPECT().
-				CreateServer(mocky.Anything, ins.ID, image).
-				Return(serverID, nil)
+	mockInsRepo.EXPECT().
+		GetInstanceByID(mocky.Anything, ins.ID).
+		Return(ins, nil)
 
-			mockServerClient.EXPECT().
-				GetServer(mocky.Anything, serverID).
-				Return(serverapi.Status{
-					State: tt.state,
-					Network: &serverapi.Network{
-						Address: "10.0.0.1",
-						Port:    port,
-					},
-				}, nil)
+	mockServerClient.EXPECT().
+		CreateServer(mocky.Anything, ins.ID, image).
+		Return(serverID, nil)
 
-			if tt.state == serverapi.StateRunning {
-				mockInsRepo.EXPECT().
-					UpdateInstance(mocky.Anything, ins.ID, "10.0.0.1", port).
-					Return(nil)
+	mockInsRepo.EXPECT().
+		UpdateInstanceServerID(mocky.Anything, ins.ID, serverID).
+		Return(nil)
 
-				mockInsRepo.EXPECT().
-					ApplyStatusReports(mocky.Anything, []resource.InstanceStatusReport{
-						{
-							InstanceID: ins.ID,
-							State:      resource.InstanceStateRunning,
-							Port:       port,
-						},
-					}).
-					Return(nil)
-			}
+	// the server never reaches a terminal state before the job's context
+	// is done, so the worker has to fall back to the ctx.Done() branch.
+	mockServerClient.EXPECT().
+		GetServer(mocky.Anything, serverID).
+		Return(serverapi.Status{
+			State: serverapi.StateCreating,
+		}, nil)
 
-			w := worker.NewCreateInstanceWorker(
-				logger,
-				mockInsRepo,
-				mockServerClient,
-				worker.CreateInstanceWorkerConfig{
-					Timeout:             tt.timeout,
-					StatusCheckInterval: 5 * time.Millisecond,
-					RegistryEndpoint:    registryEndpoint,
-				},
-			)
+	mockServerClient.EXPECT().
+		DeleteServer(mocky.Anything, serverID).
+		Return(nil)
 
-			riverJob := &river.Job[job.CreateInstance]{
-				JobRow: &rivertype.JobRow{
-					Attempt:     tt.attempt,
-					MaxAttempts: tt.maxAttempts,
-				},
-				Args: job.CreateInstance{
-					InstanceID: ins.ID,
-				},
-			}
+	// the job exhausts its only attempt, so the worker is expected to
+	// remove the instance as well.
+	mockInsRepo.EXPECT().
+		ApplyStatusReports(mocky.Anything, []resource.InstanceStatusReport{
+			{
+				InstanceID: ins.ID,
+				State:      resource.InstanceStateDeleted,
+			},
+		}).
+		Return(nil)
 
-			err := w.Work(ctx, riverJob)
+	w := worker.NewCreateInstanceWorker(
+		logger,
+		mockInsRepo,
+		mockServerClient,
+		worker.CreateInstanceWorkerConfig{
+			Timeout:             30 * time.Millisecond,
+			StatusCheckInterval: 5 * time.Millisecond,
+			RegistryEndpoint:    registryEndpoint,
+		},
+	)
 
-			if tt.err != nil {
-				require.ErrorIs(t, err, tt.err)
-				return
-			}
-
-			require.NoError(t, err)
-		})
+	riverJob := &river.Job[job.CreateInstance]{
+		JobRow: &rivertype.JobRow{
+			Attempt:     1,
+			MaxAttempts: 1,
+		},
+		Args: job.CreateInstance{
+			InstanceID: ins.ID,
+		},
 	}
+
+	err := w.Work(ctx, riverJob)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	// explicitly assert (on top of the EXPECT() setup above, which already
+	// fails the test if the call never happens) that ApplyStatusReports was
+	// called to remove the instance once the job timed out.
+	mockInsRepo.AssertCalled(t, "ApplyStatusReports", mocky.Anything, []resource.InstanceStatusReport{
+		{
+			InstanceID: ins.ID,
+			State:      resource.InstanceStateDeleted,
+		},
+	})
+}
+
+// if the job's context is done (e.g. because the job timed out) before the
+// server reaches a terminal state, the worker must still clean up the
+// server via the server api, even if that cleanup call itself fails.
+func TestCreateInstanceWorkerTimeoutDeletesServerEvenIfDeleteFails(t *testing.T) {
+	var (
+		ctx, cancel      = context.WithTimeout(context.Background(), 30*time.Millisecond)
+		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
+		mockInsRepo      = mock.NewMockInstanceRepository(t)
+		mockServerClient = mock.NewMockServerapiClient(t)
+		ins              = fixture.Instance()
+		serverID         = "server-id"
+		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
+	)
+	defer cancel()
+
+	mockInsRepo.EXPECT().
+		GetInstanceByID(mocky.Anything, ins.ID).
+		Return(ins, nil)
+
+	mockServerClient.EXPECT().
+		CreateServer(mocky.Anything, ins.ID, image).
+		Return(serverID, nil)
+
+	mockInsRepo.EXPECT().
+		UpdateInstanceServerID(mocky.Anything, ins.ID, serverID).
+		Return(nil)
+
+	mockServerClient.EXPECT().
+		GetServer(mocky.Anything, serverID).
+		Return(serverapi.Status{
+			State: serverapi.StateCreating,
+		}, nil)
+
+	mockServerClient.EXPECT().
+		DeleteServer(mocky.Anything, serverID).
+		Return(errors.New("delete failed"))
+
+	mockInsRepo.EXPECT().
+		ApplyStatusReports(mocky.Anything, []resource.InstanceStatusReport{
+			{
+				InstanceID: ins.ID,
+				State:      resource.InstanceStateDeleted,
+			},
+		}).
+		Return(nil)
+
+	w := worker.NewCreateInstanceWorker(
+		logger,
+		mockInsRepo,
+		mockServerClient,
+		worker.CreateInstanceWorkerConfig{
+			Timeout:             30 * time.Millisecond,
+			StatusCheckInterval: 5 * time.Millisecond,
+			RegistryEndpoint:    registryEndpoint,
+		},
+	)
+
+	riverJob := &river.Job[job.CreateInstance]{
+		JobRow: &rivertype.JobRow{
+			Attempt:     1,
+			MaxAttempts: 1,
+		},
+		Args: job.CreateInstance{
+			InstanceID: ins.ID,
+		},
+	}
+
+	err := w.Work(ctx, riverJob)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	mockInsRepo.AssertCalled(t, "ApplyStatusReports", mocky.Anything, []resource.InstanceStatusReport{
+		{
+			InstanceID: ins.ID,
+			State:      resource.InstanceStateDeleted,
+		},
+	})
 }
 
 func TestCreateInstanceWorkerServerError(t *testing.T) {
@@ -166,6 +294,10 @@ func TestCreateInstanceWorkerServerError(t *testing.T) {
 	mockServerClient.EXPECT().
 		CreateServer(mocky.Anything, ins.ID, image).
 		Return(serverID, nil)
+
+	mockInsRepo.EXPECT().
+		UpdateInstanceServerID(mocky.Anything, ins.ID, serverID).
+		Return(nil)
 
 	mockServerClient.EXPECT().
 		GetServer(mocky.Anything, serverID).
@@ -198,7 +330,77 @@ func TestCreateInstanceWorkerServerError(t *testing.T) {
 	)
 
 	riverJob := &river.Job[job.CreateInstance]{
-		JobRow: &rivertype.JobRow{},
+		JobRow: &rivertype.JobRow{
+			Attempt:     1,
+			MaxAttempts: 5,
+		},
+		Args: job.CreateInstance{
+			InstanceID: ins.ID,
+		},
+	}
+
+	err := w.Work(ctx, riverJob)
+
+	var cancelErr *river.JobCancelError
+	require.ErrorAs(t, err, &cancelErr)
+	require.ErrorContains(t, err, serverID)
+}
+
+// if GetServer reports that the server does not exist (anymore), there is
+// nothing left to wait for, so the job must be cancelled instead of being
+// retried, and the instance must be removed.
+func TestCreateInstanceWorkerServerNotFound(t *testing.T) {
+	var (
+		ctx              = context.Background()
+		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
+		mockInsRepo      = mock.NewMockInstanceRepository(t)
+		mockServerClient = mock.NewMockServerapiClient(t)
+		ins              = fixture.Instance()
+		serverID         = "server-id"
+		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
+	)
+
+	mockInsRepo.EXPECT().
+		GetInstanceByID(mocky.Anything, ins.ID).
+		Return(ins, nil)
+
+	mockServerClient.EXPECT().
+		CreateServer(mocky.Anything, ins.ID, image).
+		Return(serverID, nil)
+
+	mockInsRepo.EXPECT().
+		UpdateInstanceServerID(mocky.Anything, ins.ID, serverID).
+		Return(nil)
+
+	mockServerClient.EXPECT().
+		GetServer(mocky.Anything, serverID).
+		Return(serverapi.Status{}, serverapi.ErrServerNotFound)
+
+	mockInsRepo.EXPECT().
+		ApplyStatusReports(mocky.Anything, []resource.InstanceStatusReport{
+			{
+				InstanceID: ins.ID,
+				State:      resource.InstanceStateDeleted,
+			},
+		}).
+		Return(nil)
+
+	w := worker.NewCreateInstanceWorker(
+		logger,
+		mockInsRepo,
+		mockServerClient,
+		worker.CreateInstanceWorkerConfig{
+			Timeout:             10 * time.Second,
+			StatusCheckInterval: 5 * time.Millisecond,
+			RegistryEndpoint:    registryEndpoint,
+		},
+	)
+
+	riverJob := &river.Job[job.CreateInstance]{
+		JobRow: &rivertype.JobRow{
+			Attempt:     1,
+			MaxAttempts: 5,
+		},
 		Args: job.CreateInstance{
 			InstanceID: ins.ID,
 		},
@@ -229,6 +431,10 @@ func TestCreateInstanceWorkerDeleteServerFailsStillCancelsJob(t *testing.T) {
 	mockServerClient.EXPECT().
 		CreateServer(mocky.Anything, ins.ID, image).
 		Return(serverID, nil)
+
+	mockInsRepo.EXPECT().
+		UpdateInstanceServerID(mocky.Anything, ins.ID, serverID).
+		Return(nil)
 
 	mockServerClient.EXPECT().
 		GetServer(mocky.Anything, serverID).
@@ -261,7 +467,10 @@ func TestCreateInstanceWorkerDeleteServerFailsStillCancelsJob(t *testing.T) {
 	)
 
 	riverJob := &river.Job[job.CreateInstance]{
-		JobRow: &rivertype.JobRow{},
+		JobRow: &rivertype.JobRow{
+			Attempt:     1,
+			MaxAttempts: 5,
+		},
 		Args: job.CreateInstance{
 			InstanceID: ins.ID,
 		},
@@ -271,6 +480,59 @@ func TestCreateInstanceWorkerDeleteServerFailsStillCancelsJob(t *testing.T) {
 
 	var cancelErr *river.JobCancelError
 	require.ErrorAs(t, err, &cancelErr)
+}
+
+func TestCreateInstanceWorkerRemovesInstanceWhenAttemptsExhausted(t *testing.T) {
+	var (
+		ctx              = context.Background()
+		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
+		mockInsRepo      = mock.NewMockInstanceRepository(t)
+		mockServerClient = mock.NewMockServerapiClient(t)
+		ins              = fixture.Instance()
+		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
+		wantErr          = errors.New("create server failed")
+	)
+
+	mockInsRepo.EXPECT().
+		GetInstanceByID(mocky.Anything, ins.ID).
+		Return(ins, nil)
+
+	mockServerClient.EXPECT().
+		CreateServer(mocky.Anything, ins.ID, image).
+		Return("", wantErr)
+
+	mockInsRepo.EXPECT().
+		ApplyStatusReports(mocky.Anything, []resource.InstanceStatusReport{
+			{
+				InstanceID: ins.ID,
+				State:      resource.InstanceStateDeleted,
+			},
+		}).
+		Return(nil)
+
+	w := worker.NewCreateInstanceWorker(
+		logger,
+		mockInsRepo,
+		mockServerClient,
+		worker.CreateInstanceWorkerConfig{
+			Timeout:             10 * time.Second,
+			StatusCheckInterval: 5 * time.Millisecond,
+			RegistryEndpoint:    registryEndpoint,
+		},
+	)
+
+	riverJob := &river.Job[job.CreateInstance]{
+		JobRow: &rivertype.JobRow{
+			Attempt:     5,
+			MaxAttempts: 5,
+		},
+		Args: job.CreateInstance{
+			InstanceID: ins.ID,
+		},
+	}
+
+	err := w.Work(ctx, riverJob)
+	require.ErrorIs(t, err, wantErr)
 }
 
 func TestCreateInstanceWorkerCreateServerFails(t *testing.T) {
@@ -304,7 +566,10 @@ func TestCreateInstanceWorkerCreateServerFails(t *testing.T) {
 	)
 
 	riverJob := &river.Job[job.CreateInstance]{
-		JobRow: &rivertype.JobRow{},
+		JobRow: &rivertype.JobRow{
+			Attempt:     1,
+			MaxAttempts: 5,
+		},
 		Args: job.CreateInstance{
 			InstanceID: ins.ID,
 		},
@@ -335,6 +600,10 @@ func TestCreateInstanceWorkerUpdateInstanceFails(t *testing.T) {
 		CreateServer(mocky.Anything, ins.ID, image).
 		Return(serverID, nil)
 
+	mockInsRepo.EXPECT().
+		UpdateInstanceServerID(mocky.Anything, ins.ID, serverID).
+		Return(nil)
+
 	mockServerClient.EXPECT().
 		GetServer(mocky.Anything, serverID).
 		Return(serverapi.Status{
@@ -361,7 +630,10 @@ func TestCreateInstanceWorkerUpdateInstanceFails(t *testing.T) {
 	)
 
 	riverJob := &river.Job[job.CreateInstance]{
-		JobRow: &rivertype.JobRow{},
+		JobRow: &rivertype.JobRow{
+			Attempt:     1,
+			MaxAttempts: 5,
+		},
 		Args: job.CreateInstance{
 			InstanceID: ins.ID,
 		},
@@ -369,6 +641,124 @@ func TestCreateInstanceWorkerUpdateInstanceFails(t *testing.T) {
 
 	err := w.Work(ctx, riverJob)
 	require.ErrorIs(t, err, wantErr)
+}
+
+func TestCreateInstanceWorkerUpdateInstanceServerIDFails(t *testing.T) {
+	var (
+		ctx              = context.Background()
+		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
+		mockInsRepo      = mock.NewMockInstanceRepository(t)
+		mockServerClient = mock.NewMockServerapiClient(t)
+		ins              = fixture.Instance()
+		serverID         = "server-id"
+		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
+		wantErr          = errors.New("update instance server id failed")
+	)
+
+	mockInsRepo.EXPECT().
+		GetInstanceByID(mocky.Anything, ins.ID).
+		Return(ins, nil)
+
+	mockServerClient.EXPECT().
+		CreateServer(mocky.Anything, ins.ID, image).
+		Return(serverID, nil)
+
+	mockInsRepo.EXPECT().
+		UpdateInstanceServerID(mocky.Anything, ins.ID, serverID).
+		Return(wantErr)
+
+	w := worker.NewCreateInstanceWorker(
+		logger,
+		mockInsRepo,
+		mockServerClient,
+		worker.CreateInstanceWorkerConfig{
+			Timeout:             10 * time.Second,
+			StatusCheckInterval: 5 * time.Millisecond,
+			RegistryEndpoint:    registryEndpoint,
+		},
+	)
+
+	riverJob := &river.Job[job.CreateInstance]{
+		JobRow: &rivertype.JobRow{
+			Attempt:     1,
+			MaxAttempts: 5,
+		},
+		Args: job.CreateInstance{
+			InstanceID: ins.ID,
+		},
+	}
+
+	err := w.Work(ctx, riverJob)
+	require.ErrorIs(t, err, wantErr)
+}
+
+// if the server has already been created in a previous attempt of this
+// job (server id persisted on the instance), the worker must not create
+// it again and instead just wait for it to become ready.
+func TestCreateInstanceWorkerServerAlreadyExists(t *testing.T) {
+	var (
+		ctx              = context.Background()
+		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
+		mockInsRepo      = mock.NewMockInstanceRepository(t)
+		mockServerClient = mock.NewMockServerapiClient(t)
+		serverID         = "server-id"
+		port             = uint16(25565)
+		ins              = fixture.Instance(func(i *resource.Instance) {
+			i.ServerID = &serverID
+		})
+	)
+
+	mockInsRepo.EXPECT().
+		GetInstanceByID(mocky.Anything, ins.ID).
+		Return(ins, nil)
+
+	mockServerClient.EXPECT().
+		GetServer(mocky.Anything, serverID).
+		Return(serverapi.Status{
+			State: serverapi.StateRunning,
+			Network: &serverapi.Network{
+				Address: "10.0.0.1",
+				Port:    port,
+			},
+		}, nil)
+
+	mockInsRepo.EXPECT().
+		UpdateInstance(mocky.Anything, ins.ID, "10.0.0.1", port).
+		Return(nil)
+
+	mockInsRepo.EXPECT().
+		ApplyStatusReports(mocky.Anything, []resource.InstanceStatusReport{
+			{
+				InstanceID: ins.ID,
+				State:      resource.InstanceStateRunning,
+				Port:       port,
+			},
+		}).
+		Return(nil)
+
+	w := worker.NewCreateInstanceWorker(
+		logger,
+		mockInsRepo,
+		mockServerClient,
+		worker.CreateInstanceWorkerConfig{
+			Timeout:             10 * time.Second,
+			StatusCheckInterval: 5 * time.Millisecond,
+			RegistryEndpoint:    registryEndpoint,
+		},
+	)
+
+	riverJob := &river.Job[job.CreateInstance]{
+		JobRow: &rivertype.JobRow{
+			Attempt:     2,
+			MaxAttempts: 5,
+		},
+		Args: job.CreateInstance{
+			InstanceID: ins.ID,
+		},
+	}
+
+	err := w.Work(ctx, riverJob)
+	require.NoError(t, err)
 }
 
 func TestCreateInstanceWorkerInstanceNotFound(t *testing.T) {
@@ -397,7 +787,10 @@ func TestCreateInstanceWorkerInstanceNotFound(t *testing.T) {
 	)
 
 	riverJob := &river.Job[job.CreateInstance]{
-		JobRow: &rivertype.JobRow{},
+		JobRow: &rivertype.JobRow{
+			Attempt:     1,
+			MaxAttempts: 5,
+		},
 		Args: job.CreateInstance{
 			InstanceID: ins.ID,
 		},
@@ -427,7 +820,10 @@ func TestCreateInstanceWorkerInvalidArgs(t *testing.T) {
 	)
 
 	riverJob := &river.Job[job.CreateInstance]{
-		JobRow: &rivertype.JobRow{},
+		JobRow: &rivertype.JobRow{
+			Attempt:     1,
+			MaxAttempts: 5,
+		},
 		Args: job.CreateInstance{
 			InstanceID: "not-a-uuid",
 		},

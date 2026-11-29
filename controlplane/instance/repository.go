@@ -32,6 +32,14 @@ type Repository interface {
 	// UpdateInstance updates the address and port of the instance with the given id.
 	UpdateInstance(ctx context.Context, id string, address string, port uint16) error
 
+	// UpdateInstanceServerID updates the server id of the instance with the given id.
+	UpdateInstanceServerID(ctx context.Context, id string, serverID string) error
+
+	// ListRunningInstancesWithServerID returns the id and server id of all
+	// instances that are in [resource.InstanceStateRunning] state and have
+	// a server id assigned.
+	ListRunningInstancesWithServerID(ctx context.Context) ([]resource.InstanceServerRef, error)
+
 	// ApplyStatusReports updates instances rows that are not in [instance.InstanceStateDeleted] state.
 	// all other instances will be removed from the table.
 	ApplyStatusReports(ctx context.Context, reports []resource.InstanceStatusReport) error

@@ -174,6 +174,7 @@ func (p *Postgres) newRiverClient(t *testing.T) *river.Client[pgx.Tx] {
 		p.DB,
 		1*time.Second,
 		5*time.Second,
+		1*time.Second,
 		worker.CreateImageWorkerConfig{
 			ImagePlatform: runtime.GOOS + "/" + runtime.GOARCH,
 		},

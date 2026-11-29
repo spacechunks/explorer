@@ -55,5 +55,6 @@ type Config struct {
 	ResourcePackTextureDir        string
 	ChangeSetTarballMaxSizeBytes  uint64
 	ArchiveInterval               time.Duration
+	CheckInstancesInterval        time.Duration
 	DisableTracing                bool
 }

@@ -20,6 +20,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -78,6 +79,25 @@ func (w *CreateInstanceWorker) Work(ctx context.Context, riverJob *river.Job[job
 			"instance_id", riverJob.Args.InstanceID,
 			"err", ret,
 		)
+
+		// we only want to remove the instance once we exhausted all attempts.
+		if riverJob.Attempt < riverJob.MaxAttempts {
+			return
+		}
+
+		if err := w.insRepo.ApplyStatusReports(ctx, []resource.InstanceStatusReport{
+			{
+				InstanceID: riverJob.Args.InstanceID,
+				State:      resource.InstanceStateDeleted,
+			},
+		}); err != nil {
+			w.logger.ErrorContext(
+				ctx,
+				"failed to remove instance after exhausting all attempts",
+				"instance_id", riverJob.Args.InstanceID,
+				"err", err,
+			)
+		}
 	}()
 
 	if err := riverJob.Args.Validate(); err != nil {
@@ -89,11 +109,24 @@ func (w *CreateInstanceWorker) Work(ctx context.Context, riverJob *river.Job[job
 		return fmt.Errorf("ins by id: %w", err)
 	}
 
-	image := fmt.Sprintf("%s/%s:base", w.cfg.RegistryEndpoint, ins.FlavorVersion.ID)
+	var serverID string
+	if ins.ServerID != nil {
+		serverID = *ins.ServerID
+	} else {
+		image := fmt.Sprintf("%s/%s:base", w.cfg.RegistryEndpoint, ins.FlavorVersion.ID)
 
-	serverID, err := w.serverClient.CreateServer(ctx, ins.ID, image)
-	if err != nil {
-		return fmt.Errorf("create server: %w", err)
+		// FIXME: list servers and try to find a server with label that contains the instance id.
+		//        the way it is right now we still orphan servers if update instance fails.
+		id, err := w.serverClient.CreateServer(ctx, ins.ID, image)
+		if err != nil {
+			return fmt.Errorf("create server: %w", err)
+		}
+
+		if err := w.insRepo.UpdateInstanceServerID(ctx, ins.ID, id); err != nil {
+			return fmt.Errorf("update instance server id: %w", err)
+		}
+
+		serverID = id
 	}
 
 	ticker := time.NewTicker(w.cfg.StatusCheckInterval)
@@ -104,6 +137,31 @@ func (w *CreateInstanceWorker) Work(ctx context.Context, riverJob *river.Job[job
 		case <-ticker.C:
 			status, err := w.serverClient.GetServer(ctx, serverID)
 			if err != nil {
+				if errors.Is(err, serverapi.ErrServerNotFound) {
+					w.logger.InfoContext(
+						ctx,
+						"server not found, cancelling job",
+						"server_id", serverID,
+						"instance_id", riverJob.Args.InstanceID,
+					)
+
+					if err := w.insRepo.ApplyStatusReports(ctx, []resource.InstanceStatusReport{
+						{
+							InstanceID: riverJob.Args.InstanceID,
+							State:      resource.InstanceStateDeleted,
+						},
+					}); err != nil {
+						w.logger.ErrorContext(
+							ctx,
+							"failed to update instance state",
+							"instance_id", riverJob.Args.InstanceID,
+							"err", err,
+						)
+					}
+
+					return river.JobCancel(fmt.Errorf("server %s not found", serverID))
+				}
+
 				w.logger.ErrorContext(ctx, "get server status failed", "server_id", serverID, "err", err)
 				continue
 			}
@@ -142,6 +200,12 @@ func (w *CreateInstanceWorker) Work(ctx context.Context, riverJob *river.Job[job
 
 				return nil
 			case serverapi.StateError:
+				w.logger.InfoContext(
+					ctx,
+					"server in error state, deleting server",
+					"server_id", serverID,
+					"instance_id", riverJob.Args.InstanceID,
+				)
 				if err := w.serverClient.DeleteServer(ctx, serverID); err != nil {
 					w.logger.ErrorContext(ctx, "failed to delete errored server", "server_id", serverID, "err", err)
 				}
@@ -165,6 +229,26 @@ func (w *CreateInstanceWorker) Work(ctx context.Context, riverJob *river.Job[job
 				// server still transitioning (pending/creating/updating/deleting), keep polling
 			}
 		case <-ctx.Done():
+			// ctx is already done at this point, so use a fresh one to
+			// still be able to clean up the server via the server api.
+			if err := w.serverClient.DeleteServer(context.Background(), serverID); err != nil {
+				w.logger.ErrorContext(ctx, "failed to delete server after job timeout", "server_id", serverID, "err", err)
+			}
+
+			if err := w.insRepo.ApplyStatusReports(context.Background(), []resource.InstanceStatusReport{
+				{
+					InstanceID: riverJob.Args.InstanceID,
+					State:      resource.InstanceStateDeleted,
+				},
+			}); err != nil {
+				w.logger.ErrorContext(
+					ctx,
+					"failed to update instance state",
+					"instance_id", riverJob.Args.InstanceID,
+					"err", err,
+				)
+			}
+
 			return ctx.Err()
 		}
 	}
