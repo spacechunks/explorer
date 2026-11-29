@@ -347,7 +347,7 @@ func TestCreateInstanceWorkerServerError(t *testing.T) {
 }
 
 // if GetServer reports that the server does not exist (anymore), there is
-// nothing left to wait for, so the job must be cancelled instead of being
+// nothing left to wait for, so the job must be canceled instead of being
 // retried, and the instance must be removed.
 func TestCreateInstanceWorkerServerNotFound(t *testing.T) {
 	var (

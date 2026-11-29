@@ -57,7 +57,7 @@ func NewFakeServerAPI(t *testing.T) *FakeServerAPI {
 	mux.HandleFunc("DELETE /server/v1alpha1/servers/{id}", api.deleteServer)
 
 	api.Server = httptest.NewServer(mux)
-	t.Cleanup(api.Server.Close)
+	t.Cleanup(api.Close)
 
 	return api
 }
