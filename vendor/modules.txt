@@ -1,12 +1,12 @@
 # buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2
 ## explicit; go 1.23
 buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate
-# buf.build/go/protovalidate v1.4.0
+# buf.build/go/protovalidate v1.4.1
 ## explicit; go 1.26.0
 buf.build/go/protovalidate
 buf.build/go/protovalidate/cel
 buf.build/go/protovalidate/internal/rules
-# cel.dev/cel-go v0.32.0
+# cel.dev/cel-go v0.33.2
 ## explicit; go 1.23.0
 cel.dev/cel-go/cel
 cel.dev/cel-go/cel/async
