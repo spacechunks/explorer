@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/riverqueue/river"
 	"github.com/spacechunks/explorer/controlplane/blob"
@@ -76,6 +77,16 @@ func (w *CreateImageWorker) Work(ctx context.Context, riverJob *river.Job[job.Cr
 	span.AddLink(trace.Link{
 		SpanContext: riverJob.Args.SpanContext.OTel(),
 	})
+
+	ref := fmt.Sprintf("%s/%s:base", riverJob.Args.OCIRegistry, riverJob.Args.FlavorVersionID)
+
+	w.logger.InfoContext(ctx, "building image",
+		"chunk_id", riverJob.Args.ChunkID,
+		"chunk_name", riverJob.Args.ChunkName,
+		"flavor_id", riverJob.Args.FlavorID,
+		"flavor_name", riverJob.Args.FlavorName,
+		"ref", ref,
+	)
 
 	defer func() {
 		if ret == nil {
@@ -177,6 +188,8 @@ func (w *CreateImageWorker) Work(ctx context.Context, riverJob *river.Job[job.Cr
 		return fmt.Errorf("open root: %w", err)
 	}
 
+	defer rt.Close()
+
 	if err := serverconfig.SanitizeConfigs(rt); err != nil {
 		return fmt.Errorf("sanitize configs: %w", err)
 	}
@@ -188,8 +201,6 @@ func (w *CreateImageWorker) Work(ctx context.Context, riverJob *river.Job[job.Cr
 	if err != nil {
 		return fmt.Errorf("append layer: %w", err)
 	}
-
-	ref := fmt.Sprintf("%s/%s:base", riverJob.Args.OCIRegistry, riverJob.Args.FlavorVersionID)
 
 	if err := w.imgService.Push(ctx, img, ref); err != nil {
 		return fmt.Errorf("push image: %w", err)
@@ -204,6 +215,11 @@ func (w *CreateImageWorker) Work(ctx context.Context, riverJob *river.Job[job.Cr
 	}
 
 	return nil
+}
+
+func (w *CreateImageWorker) Timeout(*river.Job[job.CreateImage]) time.Duration {
+	// hetzner is somewhat slow, so the default timeout fo 1m is not enough
+	return 10 * time.Minute // TODO: configurable
 }
 
 func (w *CreateImageWorker) upload(ctx context.Context, filePaths []string) error {
