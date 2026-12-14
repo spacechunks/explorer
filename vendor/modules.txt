@@ -557,7 +557,7 @@ github.com/json-iterator/go
 # github.com/jwx-go/jwkfetch/v4 v4.0.4
 ## explicit; go 1.26.0
 github.com/jwx-go/jwkfetch/v4
-# github.com/klauspost/compress v1.20.1
+# github.com/klauspost/compress v1.20.2
 ## explicit; go 1.25
 github.com/klauspost/compress
 github.com/klauspost/compress/fse
