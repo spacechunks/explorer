@@ -6,6 +6,7 @@ package jwt
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -154,10 +155,11 @@ func ParseString(s string, options ...ParseOption) (Token, error) {
 // `typ`/`kid`/`cty`, nothing else, no JSON escapes — see
 // `jws.VerifyCompactFast` for the exact shape), and any other header —
 // including one carrying duplicate, unknown, or key-source parameters,
-// `crit`, or `b64` — is automatically reverified through the full
-// `jws.Verify` path, so it is never accepted more leniently than `jws.Verify`
-// would. In particular a protected header with duplicate parameter names is
-// rejected, matching `jws.Verify`.
+// `crit`, or `b64`, or one with no `alg` — is automatically reverified
+// through the full `jws.Verify` path, so the result matches what `jws.Verify`
+// would return. In particular a protected header with duplicate parameter
+// names is rejected, and a protected header with no `alg` is verified under
+// the algorithm passed to `jwt.WithKey()`, as `jws.Verify` does.
 //
 // The fast path is a close but not byte-for-byte mirror of `jws.Verify`'s
 // header parsing. It validates parameter names and that `alg`/`typ`/`kid`/`cty`
@@ -185,6 +187,9 @@ func Parse(s []byte, options ...ParseOption) (Token, error) {
 // `jwt.WithKeyProvider()`, and `jwt.WithVerifyAuto()` are rejected so
 // that typos like `jwt.ParseInsecure(data, jwt.WithKey(...))` cannot
 // silently skip verification. Use `jwt.Parse` when a key is available.
+//
+// `jwt.WithVerifyOption()` is rejected whatever it wraps, because
+// `jws.Verify()` is never called and the wrapped option would have no effect.
 func ParseInsecure(s []byte, options ...ParseOption) (Token, error) {
 	for _, opt := range options {
 		switch opt.Ident() {
@@ -192,6 +197,8 @@ func ParseInsecure(s []byte, options ...ParseOption) (Token, error) {
 			return nil, parseErrorf(`jwt.ParseInsecure`, `jwt.WithVerify() and jwt.WithValidate() may not be specified`)
 		case identKey{}, identKeySet{}, identKeyProvider{}, identVerifyAuto{}:
 			return nil, parseErrorf(`jwt.ParseInsecure`, `key-bearing options (jwt.WithKey, jwt.WithKeySet, jwt.WithKeyProvider, jwt.WithVerifyAuto) may not be specified; use jwt.Parse to verify with a key`)
+		case identVerifyOption{}:
+			return nil, parseErrorf(`jwt.ParseInsecure`, `jwt.WithVerifyOption() may not be specified; signatures are not verified, so it would have no effect`)
 		}
 	}
 
@@ -277,7 +284,7 @@ func parseBytes(data []byte, options ...ParseOption) (Token, error) {
 				ctx.withKey = option.MustGet[*withKey](o)
 			}
 			verifyOpts = append(verifyOpts, o)
-		case identKeySet{}, identVerifyAuto{}, identKeyProvider{}, identBase64Encoder{}, identContext{}:
+		case identKeySet{}, identVerifyAuto{}, identVerifyOption{}, identKeyProvider{}, identBase64Encoder{}, identContext{}:
 			verifyOpts = append(verifyOpts, o)
 		case identToken{}:
 			ctx.token = option.MustGet[Token](o)
@@ -431,12 +438,22 @@ OUTER:
 				}
 			}
 
-			if i == 0 {
+			if i == 0 && !ctx.skipVerification {
 				// We were NOT enveloped in other formats
-				if !ctx.skipVerification {
-					if _, _, err := verifyJWS(ctx, payload); err != nil {
-						return nil, err
-					}
+				v, state, err := verifyJWS(ctx, payload)
+				if err != nil {
+					return nil, err
+				}
+				// Input that verifies is a JWS, whatever GuessFormat called
+				// it (a JSON serialization may look like a JWT). Only the
+				// verified payload may become the token.
+				payload = v
+				if !ctx.pedantic {
+					continue
+				}
+				if state == _JwsVerifyExpectNested {
+					expectNested = true
+					continue OUTER
 				}
 			}
 
@@ -450,13 +467,15 @@ OUTER:
 				return nil, fmt.Errorf(`unknown JWT format (pedantic)`)
 			}
 
-			if i == 0 {
-				// We were NOT enveloped in other formats
-				if !ctx.skipVerification {
-					if _, _, err := verifyJWS(ctx, payload); err != nil {
-						return nil, err
-					}
+			if i == 0 && !ctx.skipVerification {
+				// We were NOT enveloped in other formats. As above, only
+				// the verified payload may become the token.
+				v, _, err := verifyJWS(ctx, payload)
+				if err != nil {
+					return nil, err
 				}
+				payload = v
+				continue
 			}
 			break OUTER
 		case jwx.JWS:
@@ -616,9 +635,10 @@ func Sign(t Token, options ...SignOption) ([]byte, error) {
 // to compare tokens as they will also compare extra detail such as
 // sync.Mutex objects used to control concurrent access.
 //
-// The comparison for values is currently done using a simple equality ("=="),
-// except for time.Time, which uses time.Equal after dropping the monotonic
-// clock and truncating the values to 1 second accuracy.
+// Tokens are compared by their JSON representations, ignoring object member
+// order, including in nested claims. Array order and numeric precision are
+// preserved. Registered time claims use the configured JSON format precision
+// (seconds by default), without monotonic clock information.
 //
 // if both t1 and t2 are nil, returns true
 func Equal(t1, t2 Token) bool {
@@ -641,7 +661,21 @@ func Equal(t1, t2 Token) bool {
 		return false
 	}
 
-	return bytes.Equal(j1, j2)
+	// v4 serializes with encoding/json/v2, which writes map keys in random
+	// order (v3's encoding/json sorted them). Comparing the raw bytes would
+	// make two tokens holding the same map claim unequal at random, so sort
+	// object members at every level before comparing.
+	//
+	// Reorder objects recursively without canonicalizing numbers: RFC 8785
+	// numeric canonicalization would lose precision for integers above 2^53.
+	v1, v2 := jsontext.Value(j1), jsontext.Value(j2)
+	if err := v1.Format(jsontext.ReorderRawObjects(true)); err != nil {
+		return false
+	}
+	if err := v2.Format(jsontext.ReorderRawObjects(true)); err != nil {
+		return false
+	}
+	return bytes.Equal(v1, v2)
 }
 
 func (t *stdToken) Clone() (Token, error) {

@@ -2,6 +2,7 @@ package jwt
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/lestrrat-go/jwx/v4/internal/json"
 	"github.com/lestrrat-go/jwx/v4/jwe"
@@ -53,8 +54,8 @@ func (e errStep) Serialize(_ SerializeCtx, _ any) (any, error) {
 // in that order, you would do:
 //
 //	serialized, err := jwt.NewSerializer().
-//	   Sign(jwa.RS256, key).
-//	   Encrypt(jwe.WithEncryptOption(jwe.WithKey(jwa.RSA_OAEP(), publicKey))).
+//	   Sign(jwt.WithKey(jwa.RS256(), privateKey)).
+//	   Encrypt(jwt.WithKey(jwa.RSA_OAEP(), publicKey)).
 //	   Serialize(token)
 //
 // The `jwt.Sign()` function is equivalent to
@@ -139,14 +140,21 @@ func (s *jwsSerializer) Serialize(ctx SerializeCtx, v any) (any, error) {
 		return nil, fmt.Errorf(`expected []byte as input`)
 	}
 
-	for _, opt := range s.options {
+	// s.options and the Headers inside them are shared with other calls and
+	// with the caller. Header values added here go into per-call copies.
+	options := slices.Clone(s.options)
+	for i, opt := range options {
 		pc, ok := option.Get[interface {
-			SetProtectedDefault(jws.Headers) jws.Headers
+			CloneProtected() (jws.SignOption, jws.Headers, error)
 		}](opt)
 		if !ok {
 			continue
 		}
-		hdrs := pc.SetProtectedDefault(jws.NewHeaders())
+		cloned, hdrs, err := pc.CloneProtected()
+		if err != nil {
+			return nil, fmt.Errorf(`failed to copy sign option: %w`, err)
+		}
+		options[i] = cloned
 		if err := setTypeOrCty(ctx, hdrs); err != nil {
 			return nil, err // this is already wrapped
 		}
@@ -159,7 +167,7 @@ func (s *jwsSerializer) Serialize(ctx SerializeCtx, v any) (any, error) {
 			}
 		}
 	}
-	return jws.Sign(payload, s.options...)
+	return jws.Sign(payload, options...)
 }
 
 func (s *Serializer) Sign(options ...SignOption) *Serializer {

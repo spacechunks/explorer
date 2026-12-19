@@ -206,6 +206,7 @@ type identSkipAlgorithmMatch struct{}
 type identStrictECDSA struct{}
 type identUseDefault struct{}
 type identValidateKey struct{}
+type identVerifiedSignature struct{}
 
 func (identBase64Encoder) String() string {
 	return "WithBase64Encoder"
@@ -293,6 +294,10 @@ func (identUseDefault) String() string {
 
 func (identValidateKey) String() string {
 	return "WithValidateKey"
+}
+
+func (identVerifiedSignature) String() string {
+	return "WithVerifiedSignature"
 }
 
 // WithBase64Encoder specifies the base64 encoder to be used while signing or
@@ -542,6 +547,12 @@ func WithMaxSignatures(v int) GlobalParseOption {
 
 // WithMessage can be passed to Verify() to obtain the jws.Message upon
 // a successful verification.
+//
+// The message holds every signature that was parsed, including entries
+// that did not verify. A JSON JWS is accepted when any one of its
+// signatures verifies, so do not read per-signature values from the
+// message by position. Use `jws.WithVerifiedSignature` to get the
+// signature that passed.
 func WithMessage(v *Message) VerifyOption {
 	return &verifyOption{option.New(identMessage{}, v)}
 }
@@ -586,8 +597,9 @@ func WithProtectedHeaders(v Headers) WithKeySuboption {
 //
 // It has no effect if used when `jws.WithKey()` is passed to `jws.Verify()`.
 //
-// `jws.Sign()` will result in an error if `jws.WithPublicHeaders()` is used
-// and the serialization format is compact serialization.
+// In JSON serialization, these headers are transmitted separately from
+// the protected header and are not included in the signing input.
+// In compact serialization, they are merged into the protected header.
 func WithPublicHeaders(v Headers) WithKeySuboption {
 	return &withKeySuboption{option.New(identPublicHeaders{}, v)}
 }
@@ -634,11 +646,11 @@ func WithSkipAlgorithmMatch(v bool) VerifyOption {
 	return &verifyOption{option.New(identSkipAlgorithmMatch{}, v)}
 }
 
-// WithStrictECDSA makes `jws.Sign()` reject anything RFC 7518 forbids for
+// WithStrictECDSA makes `jws.Sign()` and `jws.Verify()` reject anything RFC 7518 forbids for
 // an ECDSA signature. Today that is exactly one rule: Section 3.4 binds
 // ES256 to P-256, ES384 to P-384, and ES512 to P-521, so signing with a
-// key on any other curve fails instead of producing a JWS that strict
-// JOSE implementations reject.
+// key on any other curve fails instead of producing or accepting a JWS
+// that strict JOSE implementations reject.
 //
 // Future releases may enforce further RFC 7518 ECDSA rules under this
 // same option, so enabling it means "be strict about ECDSA", not "check
@@ -647,13 +659,17 @@ func WithSkipAlgorithmMatch(v bool) VerifyOption {
 // Extension algorithms on their own curves, such as ES256K, are not
 // affected. Only the three curves the RFC names are checked.
 //
-// This option is sign-side only. `jws.Verify()` is unaffected and keeps
-// inferring algorithms from a key's curve exactly as before, so a JWS
-// produced without this option still verifies.
+// On verification, this applies to each selected key, including keys
+// from a JWK Set or custom key provider, and to streaming detached
+// payloads. Algorithm inference remains unchanged. Verification without
+// this option remains permissive.
+//
+// For JWTs, use `jwt.WithSignOption(jws.WithStrictECDSA(true))` when
+// signing or `jwt.WithVerifyOption(jws.WithStrictECDSA(true))` when parsing.
 //
 // By default, the curve is not checked.
-func WithStrictECDSA(v bool) SignOption {
-	return &signOption{option.New(identStrictECDSA{}, v)}
+func WithStrictECDSA(v bool) SignVerifyOption {
+	return &signVerifyOption{option.New(identStrictECDSA{}, v)}
 }
 
 // WithUseDefault specifies that if and only if a jwk.Key contains
@@ -681,4 +697,22 @@ func WithUseDefault(v bool) WithKeySetSuboption {
 // By default, the key is not validated.
 func WithValidateKey(v bool) SignVerifyOption {
 	return &signVerifyOption{option.New(identValidateKey{}, v)}
+}
+
+// WithVerifiedSignature allows you to specify that `jws.Verify()` should
+// return the signature that passed verification.
+//
+// A JSON JWS may carry several signatures, and `jws.Verify()` succeeds
+// when any one of them verifies. The other entries are unverified input,
+// and their position in the message says nothing about which one passed.
+// When you need a per-signature value, such as a "crit" extension, read it
+// from this signature and not from `Message.Signatures()[0]`.
+//
+// `v` must be a pointer to a `*jws.Signature` variable. After a successful
+// verification, the variable points to the signature that verified. When
+// `jws.WithMessage` is also given, it is one of the entries returned by
+// `Message.Signatures()`. The variable is left untouched when verification
+// fails.
+func WithVerifiedSignature(v **Signature) VerifyOption {
+	return &verifyOption{option.New(identVerifiedSignature{}, v)}
 }

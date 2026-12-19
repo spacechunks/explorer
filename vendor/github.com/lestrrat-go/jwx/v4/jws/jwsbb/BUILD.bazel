@@ -20,6 +20,7 @@ go_library(
         "//internal/base64",
         "//internal/ecutil",
         "//internal/keyconv",
+        "//internal/okp",
         "//internal/tokens",
         "//jws/internal/jwsbb",
         "@com_github_lestrrat_go_dsig//:dsig",
@@ -29,6 +30,7 @@ go_library(
 go_test(
     name = "jwsbb_test",
     srcs = [
+        "format_test.go",
         "header_test.go",
         "jwsbb_test.go",
     ],

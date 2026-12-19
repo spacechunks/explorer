@@ -59,6 +59,18 @@ const (
 // iteration, and are found by LookupKeyID. Use [IsUnsupportedKey] to
 // skip them before performing cryptographic operations.
 //
+// The set returned by [NewSet] and [Parse] takes a lock in every method,
+// so one goroutine may change it while another reads it. A loop over Len
+// and Key does not hold that lock between calls, though. When another
+// goroutine removes a key at or before the loop's current index, the next
+// key moves down into an index the loop has already read, and the loop
+// skips it. Key returns false once the index passes the new end.
+// jws.Verify and jwe.Decrypt walk a set given through WithKeySet this way,
+// so removing keys from that set while they run can make them skip the
+// matching key and fail. To rotate keys that concurrent calls are using,
+// build a new set and swap it in for the old one, leaving the old set
+// unchanged.
+//
 //nolint:interfacebloat
 type Set interface {
 	// AddKey adds the specified key. If the key already exists in the set,
@@ -123,12 +135,23 @@ type Set interface {
 	// TODO: name is confusing between this and Key()
 	Keys() []string
 
-	// All returns an iterator over all keys in the set.
-	// The iterator yields (index, key) pairs.
+	// All returns an iterator over all keys in the set, yielding
+	// (index, key) pairs.
+	//
+	// Each iteration starts by copying the set's list of keys, and loops
+	// over that snapshot. The set may therefore be modified inside the
+	// loop, and changes made there are not seen by the running iteration.
+	// The keys themselves are shared, not cloned. To walk the keys without
+	// the copy, index with Len and Key.
 	All() iter.Seq2[int, Key]
 
 	// Fields returns an iterator over all non-key fields in the set
-	// (i.e. private parameters). The iterator yields (name, value) pairs.
+	// (i.e. private parameters), yielding (name, value) pairs.
+	//
+	// Each iteration starts by copying the set's map of fields, and loops
+	// over that snapshot. The set may therefore be modified inside the
+	// loop, and changes made there are not seen by the running iteration.
+	// The field values themselves are shared, not cloned.
 	Fields() iter.Seq2[string, any]
 
 	// Clone create a new set with identical keys. Keys themselves are not cloned.
