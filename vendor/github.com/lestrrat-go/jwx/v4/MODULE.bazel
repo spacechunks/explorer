@@ -13,7 +13,7 @@ bazel_dep(name = "aspect_bazel_lib", version = "2.11.0")
 go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
 go_sdk.download(
     experiments = ["jsonv2"],
-    version = "1.26.1",
+    version = "1.26.10",
 )
 
 # Go dependencies from go.mod
@@ -26,7 +26,5 @@ use_repo(
     "com_github_lestrrat_go_dsig",
     "com_github_lestrrat_go_option_v3",
     "com_github_stretchr_testify",
-    "com_github_valyala_fastjson",
-    "org_golang_x_crypto",
     "org_golang_x_tools",
 )

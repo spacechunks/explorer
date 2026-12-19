@@ -174,6 +174,7 @@ type identTruncation struct{}
 type identValidate struct{}
 type identValidator struct{}
 type identVerify struct{}
+type identVerifyOption struct{}
 
 func (identAcceptableSkew) String() string {
 	return "WithAcceptableSkew"
@@ -275,6 +276,10 @@ func (identVerify) String() string {
 	return "WithVerify"
 }
 
+func (identVerifyOption) String() string {
+	return "WithVerifyOption"
+}
+
 // WithAcceptableSkew specifies the duration in which exp, iat and nbf
 // claims may differ by. This value should be positive
 func WithAcceptableSkew(v time.Duration) ValidateOption {
@@ -343,9 +348,10 @@ func WithCookieKey(v string) ParseOption {
 	return &parseOption{option.New(identCookieKey{}, v)}
 }
 
-// WithEncryptOption provides an escape hatch for cases where extra options to
-// `(jws.Serializer).Encrypt()` must be specified when using `jwt.Sign()`. Normally you do not
-// need to use this.
+// WithEncryptOption passes an extra `jwe.EncryptOption` through
+// `(*jwt.Serializer).Encrypt()` to `jwe.Encrypt()`, for example
+// `jwe.WithContentEncryption()` to choose the "enc" algorithm. Normally you
+// do not need to use this.
 func WithEncryptOption(v jwe.EncryptOption) EncryptOption {
 	return &encryptOption{option.New(identEncryptOption{}, v)}
 }
@@ -383,9 +389,25 @@ func WithKeyProvider(v jws.KeyProvider) ParseOption {
 	return &parseOption{option.New(identKeyProvider{}, v)}
 }
 
-// WithNumericDateFormatPrecision sets the precision up to which the
-// library uses to format fractional dates found in the numeric date
-// fields. Default is 0 (second, no fractions), max is 9 (nanosecond)
+// WithNumericDateFormatPrecision sets the maximum number of fractional
+// digits written for NumericDate claims when a token is serialized. This
+// applies to `exp`, `iat`, and `nbf` in jwt.Token, and to those claims
+// plus `updated_at` in openid.Token. Default is 0 (whole seconds, no
+// fraction), max is 9 (nanoseconds).
+//
+// With a precision above 0, a date that has a fraction is serialized
+// with one. Digits past the precision are rounded down, toward the
+// earlier time, and trailing zeros are removed. A date with no fraction
+// left is written as an integer, exactly as at precision 0. At
+// precision 3:
+//
+//	2000000000.123456789 → 2000000000.123
+//	2000000000.1         → 2000000000.1
+//	2000000000           → 2000000000
+//
+// The value is always a JSON number. Because fractions change the
+// serialized token, they also change the bytes that jwt.Sign signs and
+// the values that jwt.Equal compares.
 func WithNumericDateFormatPrecision(v int) GlobalOption {
 	return &globalOption{option.New(identNumericDateFormatPrecision{}, v)}
 }
@@ -397,8 +419,14 @@ func WithNumericDateFormatPrecision(v int) GlobalOption {
 // it tries to parse using a RFC3339 parser. This allows us to parse
 // payloads from non-conforming servers.
 //
-// However, when you set WithNumericDateParePedantic to `true`, the
-// RFC3339 parser is not tried, and we expect a numeric value strictly
+// When set to true, JSON timestamps must be numbers as required by
+// RFC 7519. Numeric strings and RFC3339 strings are rejected. Integer,
+// fractional, and exponent-form JSON numbers are accepted.
+//
+// This does not change the Go types accepted by Token.Set: numeric
+// strings remain supported there, but the RFC3339 fallback is disabled.
+//
+// By default, this is false.
 func WithNumericDateParsePedantic(v bool) GlobalOption {
 	return &globalOption{option.New(identNumericDateParsePedantic{}, v)}
 }
@@ -542,4 +570,13 @@ func WithValidator(v Validator) ValidateOption {
 // you must use `jwt.WithVerify(false)` or use `jwt.ParseInsecure()`
 func WithVerify(v bool) ParseOption {
 	return &parseOption{option.New(identVerify{}, v)}
+}
+
+// WithVerifyOption provides an escape hatch for passing extra options to
+// `jws.Verify()` when using `jwt.Parse()` and its siblings.
+//
+// For example, use `jwt.WithVerifyOption(jws.WithStrictECDSA(true))` to
+// enforce RFC 7518 ECDSA curve bindings during JWT verification.
+func WithVerifyOption(v jws.VerifyOption) ParseOption {
+	return &parseOption{option.New(identVerifyOption{}, v)}
 }

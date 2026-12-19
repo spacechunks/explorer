@@ -590,7 +590,7 @@ func RegisterAlgorithmForCurve(crv jwa.EllipticCurveAlgorithm, alg jwa.Signature
 // builtin registration binds P-256, P-384, or P-521 to an algorithm
 // either, so every EC key reports the full ES* list no matter which curve
 // it sits on. RFC 7518 Section 3.4 is stricter than that; see
-// [WithStrictECDSA] for enforcing it when signing.
+// [WithStrictECDSA] for enforcing it when signing or verifying.
 //
 // Accepted key shapes (resolved in order):
 //
@@ -784,6 +784,9 @@ func Settings(options ...GlobalOption) error {
 // the algorithm as an explicit argument. It is useful for performance-critical
 // applications where the algorithm is known in advance.
 //
+// This function does not enforce ECDSA algorithm/curve bindings. Use
+// [Verify] with [WithStrictECDSA] when that check is required.
+//
 // This function uses strict base64url encoding without padding (RFC 4648 §5)
 // for decoding the signature and payload. It does not auto-detect other
 // base64 variants. If your JWS uses non-standard encoding (e.g. padded
@@ -793,10 +796,11 @@ func Settings(options ...GlobalOption) error {
 // you must ensure to perform the necessary checks including ensuring that algorithm is safe to use for your payload yourself.
 //
 // VerifyCompactFast cross-checks the protected header's "alg" against
-// the caller-supplied alg: if the header omits "alg" (required by
-// RFC 7515 §4.1.1) or advertises a different value, it returns a
-// verification error. This prevents silently verifying a message
-// under a different discipline than the one its header advertises.
+// the caller-supplied alg: if the header advertises a different value, it
+// returns a verification error. This prevents silently verifying a message
+// under a different discipline than the one its header advertises. A header
+// with no "alg" is refused with jws.ErrNonMinimalHeader() (see below);
+// jws.Verify verifies such a message under the caller-supplied algorithm.
 //
 // VerifyCompactFast refuses messages whose protected header carries a
 // "crit" list. RFC 7515 §4.1.11 requires every critical extension to be
@@ -824,8 +828,7 @@ func Settings(options ...GlobalOption) error {
 // with jws.ErrNonMinimalHeader() and the caller should retry through
 // jws.Verify:
 //
-//   - "alg" is present exactly once (a missing "alg" is reported separately,
-//     via the cross-check described above, not as ErrNonMinimalHeader);
+//   - "alg" is present exactly once;
 //   - "typ", "kid", and "cty" each appear at most once;
 //   - "typ", "kid", and "cty", when present, have JSON string values (a
 //     non-string value, which jws.Verify rejects, is refused here too);
@@ -840,12 +843,8 @@ func Settings(options ...GlobalOption) error {
 // Limiting the fast path to the minimal shape — and deferring everything else
 // to jws.Verify, whose strict, recursive header handling is authoritative —
 // makes the two entry points agree on duplicate-name and header-shape handling
-// (see issue #2234). It is not a byte-for-byte mirror, though: the fast parser
-// does not reproduce all of encoding/json/v2's in-string validation, so a
-// header whose "typ"/"kid"/"cty" string value contains e.g. a raw control
-// character or invalid UTF-8 is accepted here but rejected by jws.Verify. The
-// signature is always verified, so this is a parser-strictness nuance, not a
-// bypass; for byte-for-byte parity call jws.Verify. Like the crit refusal,
+// (see issue #2234). Both paths use encoding/json/v2's string validation,
+// rejecting invalid UTF-8 and raw control characters. Like the crit refusal,
 // ErrNonMinimalHeader means "retry through jws.Verify".
 func VerifyCompactFast(key any, compact []byte, alg jwa.SignatureAlgorithm) ([]byte, error) {
 	if err := validateAlgorithmForKey(alg, key); err != nil {
@@ -868,14 +867,12 @@ func VerifyCompactFast(key any, compact []byte, alg jwa.SignatureAlgorithm) ([]b
 		return nil, makeVerifyError("failed to decode protected header: %w", err)
 	}
 
-	// Refuse any protected header containing a JSON escape sequence. For
-	// literal keys fastjson resolves duplicates first-wins deterministically,
-	// but for *escaped* keys its resolution becomes order/state-dependent and
-	// can diverge from encoding/json/v2 (which jws.Verify uses). Rather than
-	// reason about that, defer any escape-bearing header to jws.Verify. The
-	// header parameter names the fast path handles (alg/typ/kid/cty) never
-	// require escaping; an escape in a value (e.g. a "kid" containing a quote
-	// or a control char) is simply deferred to jws.Verify, which handles it.
+	// Preserve the fast-path contract by deferring any protected header
+	// containing a JSON escape sequence to jws.Verify. The field probe keeps
+	// duplicates for the shape check below. The header parameter names the
+	// fast path handles (alg/typ/kid/cty) never require escaping; an escape
+	// in a value (e.g. a "kid" containing a quote or a control char) is
+	// simply deferred to jws.Verify, which handles it.
 	if bytes.IndexByte(decodedHdr, '\\') >= 0 {
 		return nil, verifyError{fmt.Errorf(`%w (header contains a JSON escape sequence)`, errNonMinimalHeader)}
 	}
@@ -910,7 +907,7 @@ func VerifyCompactFast(key any, compact []byte, alg jwa.SignatureAlgorithm) ([]b
 		return nil, verifyError{errB64Present}
 	}
 
-	// Minimal-shape gate. fastjson keeps duplicate object members and resolves
+	// Minimal-shape gate. The field probe keeps duplicate object members and resolves
 	// them first-wins, whereas encoding/json/v2 (jws.Verify) rejects duplicate
 	// names — so a header with a duplicate or otherwise unusual parameter
 	// could be read differently by the two paths (issue #2234). The fast path
@@ -919,8 +916,10 @@ func VerifyCompactFast(key any, compact []byte, alg jwa.SignatureAlgorithm) ([]b
 	// that — a duplicate, a nested object, an unknown or key-source parameter
 	// — is deferred to jws.Verify via errNonMinimalHeader, where json/v2's
 	// strict recursive duplicate rejection and full header handling apply. A
-	// *missing* "alg" is left to the cross-check below so the caller still
-	// gets the specific diagnostic.
+	// *missing* "alg" is deferred the same way: jws.Verify verifies it under
+	// the caller-supplied algorithm, so refusing it here as a verification
+	// failure would make jwt.Parse answer differently depending on which path
+	// its options select.
 	//
 	// Why gate-here-and-defer rather than teach the header parser to reject
 	// duplicates itself:
@@ -970,11 +969,13 @@ func VerifyCompactFast(key any, compact []byte, alg jwa.SignatureAlgorithm) ([]b
 	// Refuse, naming the specific trigger so the refusal is debuggable. The
 	// error still wraps errNonMinimalHeader, so errors.Is classification
 	// (ErrNonMinimalHeader / VerifyError) is unchanged.
-	if others > 0 || algN > 1 || typN > 1 || kidN > 1 || ctyN > 1 {
+	if others > 0 || algN != 1 || typN > 1 || kidN > 1 || ctyN > 1 {
 		var reason string
 		switch {
 		case others > 0:
 			reason = fmt.Sprintf(`unexpected protected header parameter %q`, firstOther)
+		case algN == 0:
+			reason = `missing "alg"`
 		case algN > 1:
 			reason = `duplicate "alg"`
 		case typN > 1:
@@ -1011,16 +1012,15 @@ func VerifyCompactFast(key any, compact []byte, alg jwa.SignatureAlgorithm) ([]b
 	}
 
 	// Cross-check the protected header "alg" against the caller-supplied
-	// alg. RFC 7515 §4.1.1 makes "alg" mandatory in the protected header
-	// for compact serialization, and a mismatch between what the message
-	// advertises and the discipline under which we verify is the sort of
-	// silent divergence that downstream code (e.g. JWT consumers) should
-	// not be asked to re-discover on its own.
-	hdrAlg, err := jwsbbi.HeaderGetString(parsedHdr, AlgorithmKey)
+	// alg. The gate above guarantees exactly one "alg" is present. A
+	// mismatch between what the message advertises and the discipline under
+	// which we verify is the sort of silent divergence that downstream code
+	// (e.g. JWT consumers) should not be asked to re-discover on its own.
+	hdrAlg, err := jwsbbi.HeaderGetStringBytes(parsedHdr, AlgorithmKey)
 	if err != nil {
 		return nil, verifyError{verificationError{fmt.Errorf(`jws.Verify: failed to extract %q from protected header: %w`, AlgorithmKey, err)}}
 	}
-	if hdrAlg != algstr {
+	if string(hdrAlg) != algstr {
 		return nil, verifyError{verificationError{fmt.Errorf(`jws.Verify: protected header %q %q does not match caller-supplied algorithm %q`, AlgorithmKey, hdrAlg, algstr)}}
 	}
 
