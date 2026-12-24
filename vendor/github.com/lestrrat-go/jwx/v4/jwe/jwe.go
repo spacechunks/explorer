@@ -117,6 +117,27 @@ type recipientBuilder struct {
 	pbes2Count int
 }
 
+// recipientHeaders returns the headers of r, filled with the values given to
+// WithPerRecipientHeaders. b.headers belongs to the option, which later or
+// concurrent Encrypt calls may use again, so it must only be read: it must not
+// be written to, attached to r, or returned to headerPool.
+func (b *recipientBuilder) recipientHeaders(r Recipient) (Headers, error) {
+	hdr := r.Headers()
+	if b.headers == nil {
+		return hdr, nil
+	}
+	if src, ok := b.headers.(*stdHeaders); ok {
+		if dst, ok := hdr.(*stdHeaders); ok {
+			src.copyNoLock(dst)
+			return hdr, nil
+		}
+	}
+	if err := b.headers.Copy(hdr); err != nil {
+		return nil, fmt.Errorf(`failed to copy per-recipient headers: %w`, err)
+	}
+	return hdr, nil
+}
+
 func (b *recipientBuilder) Build(r Recipient, cek []byte, calg jwa.ContentEncryptionAlgorithm) ([]byte, error) {
 	if isKeyAlgorithmDisabled(b.alg) {
 		return nil, fmt.Errorf(`jwe.Encrypt: key encryption algorithm %q is disabled by jwe.WithDisabledKeyAlgorithms`, b.alg)
@@ -134,12 +155,10 @@ func (b *recipientBuilder) Build(r Recipient, cek []byte, calg jwa.ContentEncryp
 			}
 		}
 
-		hdr := b.headers
-		if hdr == nil {
-			hdr = r.Headers()
+		hdr, err := b.recipientHeaders(r)
+		if err != nil {
+			return nil, err
 		}
-
-		_ = r.SetHeaders(hdr)
 
 		if err := hdr.Set(AlgorithmKey, b.alg); err != nil {
 			return nil, fmt.Errorf(`failed to set header: %w`, err)
@@ -176,11 +195,9 @@ func (b *recipientBuilder) Build(r Recipient, cek []byte, calg jwa.ContentEncryp
 	// Extract ECDH-ES specific parameters if needed.
 	var apu, apv []byte
 
-	hdr := b.headers
-	if hdr == nil {
-		hdr = r.Headers()
-	} else {
-		_ = r.SetHeaders(hdr)
+	hdr, err := b.recipientHeaders(r)
+	if err != nil {
+		return nil, err
 	}
 
 	if val, ok := hdr.AgreementPartyUInfo(); ok {
@@ -340,6 +357,7 @@ func EncryptStatic(payload, cek []byte, options ...EncryptOption) ([]byte, error
 type decryptContext struct {
 	keyProviders            []KeyProvider
 	keyUsed                 *any
+	decryptedRecipient      *Recipient
 	cek                     *[]byte
 	dst                     *Message
 	maxRecipients           int
@@ -364,6 +382,7 @@ func allocDecryptContext() *decryptContext {
 func freeDecryptContext(dc *decryptContext) *decryptContext {
 	dc.keyProviders = dc.keyProviders[:0]
 	dc.keyUsed = nil
+	dc.decryptedRecipient = nil
 	dc.cek = nil
 	dc.dst = nil
 	dc.maxRecipients = 0
@@ -391,6 +410,8 @@ func (dc *decryptContext) ProcessOptions(options []DecryptOption) error {
 			dc.keyProviders = append(dc.keyProviders, option.MustGet[KeyProvider](opt))
 		case identKeyUsed{}:
 			dc.keyUsed = option.MustGet[*any](opt)
+		case identDecryptedRecipient{}:
+			dc.decryptedRecipient = option.MustGet[*Recipient](opt)
 		case identKey{}:
 			pair := option.MustGet[*withKey](opt)
 			alg, ok := pair.alg.(jwa.KeyEncryptionAlgorithm)
@@ -576,6 +597,9 @@ func (dc *decryptContext) DecryptMessage(buf []byte) ([]byte, error) {
 			errs = append(errs, makeRecipientError(err))
 			continue
 		}
+		if dc.decryptedRecipient != nil {
+			*dc.decryptedRecipient = recipient
+		}
 		if dc.dst != nil {
 			*dc.dst = *msg
 			dc.dst.rawProtectedHeaders = nil
@@ -618,8 +642,13 @@ func (dc *decryptContext) tryRecipient(msg *Message, recipient Recipient, protec
 		}
 
 		var sink algKeySink
-		if err := kp.FetchKeys(dc.ctx, &sink, recipient, msg); err != nil {
-			return nil, fmt.Errorf(`key provider %d failed: %w`, i, err)
+		fetchErr := kp.FetchKeys(dc.ctx, &sink, recipient, msg)
+		if err := dc.ctx.Err(); err != nil {
+			return nil, err
+		}
+		if fetchErr != nil {
+			attemptErrors = append(attemptErrors, fmt.Errorf(`key provider %d failed: %w`, i, fetchErr))
+			continue
 		}
 
 		for _, pair := range sink.list {
@@ -652,12 +681,15 @@ func (dc *decryptContext) tryRecipient(msg *Message, recipient Recipient, protec
 			return decrypted, nil
 		}
 	}
-	// Preserve per-key attempt errors via errors.Join so each constituent
+	// Preserve provider and per-key attempt errors via errors.Join so each constituent
 	// remains reachable through errors.Is / errors.As on the outer error.
 	// Cap the count so a hostile JWE with many keys per provider can't
 	// produce unbounded error text. Top-level "jwe.Decrypt:" prefix is
 	// added by the caller (Decrypt) via makeDecryptError.
-	return nil, fmt.Errorf(`tried %d keys, but failed to match any of the keys with recipient: %w`, tried, joinDecryptErrors(attemptErrors))
+	if err := joinDecryptErrors(attemptErrors); err != nil {
+		return nil, fmt.Errorf(`tried %d keys, but failed to match any of the keys with recipient: %w`, tried, err)
+	}
+	return nil, fmt.Errorf(`tried %d keys, but failed to match any of the keys with recipient`, tried)
 }
 
 func (dc *decryptContext) decryptContent(msg *Message, alg jwa.KeyEncryptionAlgorithm, key any, recipient Recipient, protectedHeaders Headers, aad, computedAad []byte) ([]byte, error) {
@@ -948,8 +980,8 @@ func freeRecipient(r Recipient) Recipient {
 	// Return the recipient's headers to headerPool and install a fresh
 	// instance so the next recipientPool.Get() never hands out a
 	// pointer the caller may still hold a reference to. This is safe
-	// because WithPerRecipientHeaders clones the caller-supplied
-	// Headers, so anything we receive here is already library-owned.
+	// because recipientBuilder copies the values of per-recipient headers
+	// and never attaches the option's Headers to a recipient.
 	if h := r.Headers(); h != nil {
 		headerPool.Put(h)
 		_ = r.SetHeaders(headerPool.Get())

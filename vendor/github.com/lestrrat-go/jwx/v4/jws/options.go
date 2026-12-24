@@ -1,6 +1,8 @@
 package jws
 
 import (
+	"fmt"
+
 	"github.com/lestrrat-go/jwx/v4/jwa"
 	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/lestrrat-go/option/v3"
@@ -33,7 +35,12 @@ type identCritExtension struct{}
 //
 // Concretely, the post-verify code path for a declared extension must:
 //
-//  1. Read the value of the named header from the verified message.
+//  1. Read the value of the named header from the signature that passed
+//     verification, which jws.WithVerifiedSignature returns. A JSON JWS is
+//     accepted when any one of its signatures verifies, so the other entries
+//     of a multi-signature message are unverified input. Do not read the
+//     header by position, for example from Message.Signatures()[0], unless
+//     the message has exactly one signature.
 //  2. Apply whatever check or transformation the extension specifies
 //     (e.g. for an "x-tenant-binding" extension, refuse to act on the
 //     payload unless the binding matches the current tenant).
@@ -101,6 +108,24 @@ func (w *withKey) SetProtectedDefault(v Headers) Headers {
 	return w.protected
 }
 
+// CloneProtected returns a copy of the option, together with the protected
+// headers owned by that copy. They hold the values given to
+// WithProtectedHeaders, or nothing if that suboption was not used. The caller
+// may modify them. Neither the receiver nor the caller-supplied Headers
+// changes, so an option shared between goroutines stays safe to use.
+func (w *withKey) CloneProtected() (SignOption, Headers, error) {
+	protected, err := cloneOrNewHeaders(w.protected)
+	if err != nil {
+		return nil, nil, fmt.Errorf(`failed to clone protected headers: %w`, err)
+	}
+	cloned := *w
+	cloned.protected = protected
+	// The precomputed header JSON does not include changes made to protected.
+	cloned.cachedHdrJSON = nil
+	cloned.cachedHdrErr = nil
+	return &signVerifyOption{option.New(identKey{}, &cloned)}, protected, nil
+}
+
 // WithKey is used to pass a static algorithm/key pair to either `jws.Sign()` or `jws.Verify()`.
 //
 // IMPORTANT: Although `alg` is typed as `jwa.KeyAlgorithm` for compatibility
@@ -124,9 +149,9 @@ func (w *withKey) SetProtectedDefault(v Headers) Headers {
 // (ES256/P-256, ES384/P-384, ES512/P-521), but `jws.Sign()` does not enforce
 // that by default: a key on any other curve still signs, and the JWS it
 // produces is one strict JOSE implementations reject. Pass
-// `jws.WithStrictECDSA(true)` to `jws.Sign()` to reject the mismatch instead.
-// `jws.Verify()` is unaffected either way and keeps inferring algorithms from
-// a key's curve exactly as before.
+// `jws.WithStrictECDSA(true)` to `jws.Sign()` or `jws.Verify()` to reject the
+// mismatch. Algorithm inference and verification without the option remain
+// unchanged.
 //
 // Any of the following is accepted for the `key` parameter:
 // * A "raw" key (e.g. rsa.PrivateKey, ecdsa.PrivateKey, etc)
@@ -145,9 +170,11 @@ func (w *withKey) SetProtectedDefault(v Headers) Headers {
 //
 // A `crypto.Signer` is used when the private part of a key is
 // kept in an inaccessible location, such as hardware.
-// `crypto.Signer` is currently supported for RSA, ECDSA, and EdDSA
+// `crypto.Signer` is currently supported for RSA, ECDSA, EdDSA, and ML-DSA
 // family of algorithms. You may consider using `github.com/jwx-go/crypto-signer`
 // if you would like to use keys stored in GCP/AWS KMS services.
+// For ML-DSA, `Public()` must return an `*mldsa.PublicKey` with the parameter
+// set matching the algorithm. Verification uses that public key.
 //
 // A malformed (wrong-length) ed25519.PrivateKey/PublicKey causes
 // `jws.Sign()`/`jws.Verify()` to return an error rather than panicking.
@@ -331,6 +358,17 @@ func (w *withInsecureNoSignature) SetProtectedDefault(v Headers) Headers {
 		w.protected = v
 	}
 	return w.protected
+}
+
+// CloneProtected returns a copy of the option that owns a copy of the
+// protected headers. See (*withKey).CloneProtected for the full semantics.
+func (w *withInsecureNoSignature) CloneProtected() (SignOption, Headers, error) {
+	protected, err := cloneOrNewHeaders(w.protected)
+	if err != nil {
+		return nil, nil, fmt.Errorf(`failed to clone protected headers: %w`, err)
+	}
+	cloned := &withInsecureNoSignature{protected: protected}
+	return &signOption{option.New(identInsecureNoSignature{}, cloned)}, protected, nil
 }
 
 // WithInsecureNoSignature creates an option that allows the user to use the

@@ -9,6 +9,7 @@ import (
 
 	"github.com/lestrrat-go/dsig"
 	"github.com/lestrrat-go/jwx/v4/internal/keyconv"
+	"github.com/lestrrat-go/jwx/v4/internal/okp"
 )
 
 // Verify verifies a JWS signature using the specified key and algorithm.
@@ -47,9 +48,9 @@ func VerifyWithOpts(key any, alg string, payload, signature []byte, opts crypto.
 	case dsig.HMAC:
 		return dispatchHMACVerify(key, dsigAlg, payload, signature)
 	case dsig.RSA:
-		return dispatchRSAVerify(key, dsigAlg, payload, signature)
+		return dispatchAsymmetricVerify[*rsa.PublicKey](key, dsigAlg, payload, signature, "*rsa.PublicKey", keyconv.RSAPublicKey)
 	case dsig.ECDSA:
-		return dispatchECDSAVerify(key, dsigAlg, payload, signature)
+		return dispatchAsymmetricVerify[*ecdsa.PublicKey](key, dsigAlg, payload, signature, "*ecdsa.PublicKey", keyconv.ECDSAPublicKey)
 	case dsig.EdDSAFamily:
 		return dispatchEdDSAVerify(key, alg, dsigAlg, payload, signature)
 	case dsig.Custom, dsig.MLDSAFamily:
@@ -68,52 +69,22 @@ func dispatchHMACVerify(key any, dsigAlg string, payload, signature []byte) erro
 	return dsig.Verify(hmackey, dsigAlg, payload, signature)
 }
 
-func dispatchRSAVerify(key any, dsigAlg string, payload, signature []byte) error {
-	// A malformed ed25519 key (value or pointer) satisfies crypto.Signer but
-	// panics in Public(). Reject it before the crypto.Signer probe below, which
-	// a cross-family caller (ed25519 key + RSA alg) could otherwise reach.
+func dispatchAsymmetricVerify[P any](key any, dsigAlg string, payload, signature []byte, required string,
+	convert func(any) (P, error),
+) error {
+	// Reject malformed Ed25519 keys before crypto.Signer.Public can panic.
 	if err := validateEd25519KeyShape(key); err != nil {
 		return fmt.Errorf(`jwsbb.Verify: %w`, err)
 	}
-
-	// Try crypto.Signer first (dsig can handle it directly)
 	if signer, ok := key.(crypto.Signer); ok {
-		// Verify it's an RSA key
-		if _, ok := signer.Public().(*rsa.PublicKey); ok {
+		if _, ok := signer.Public().(P); ok {
 			return dsig.Verify(signer, dsigAlg, payload, signature)
 		}
 	}
-
-	// Fall back to concrete key types
-	pubkey, err := keyconv.RSAPublicKey(key)
+	pubkey, err := convert(key)
 	if err != nil {
-		return fmt.Errorf(`jwsbb.Verify: invalid key type %T. *rsa.PublicKey is required: %w`, key, err)
+		return fmt.Errorf(`jwsbb.Verify: invalid key type %T. %s is required: %w`, key, required, err)
 	}
-
-	return dsig.Verify(pubkey, dsigAlg, payload, signature)
-}
-
-func dispatchECDSAVerify(key any, dsigAlg string, payload, signature []byte) error {
-	// See dispatchRSAVerify: reject malformed ed25519 keys before the
-	// crypto.Signer probe to avoid a cross-family Public() panic.
-	if err := validateEd25519KeyShape(key); err != nil {
-		return fmt.Errorf(`jwsbb.Verify: %w`, err)
-	}
-
-	// Try crypto.Signer first (dsig can handle it directly)
-	if signer, ok := key.(crypto.Signer); ok {
-		// Verify it's an ECDSA key
-		if _, ok := signer.Public().(*ecdsa.PublicKey); ok {
-			return dsig.Verify(signer, dsigAlg, payload, signature)
-		}
-	}
-
-	// Fall back to concrete key types
-	pubkey, err := keyconv.ECDSAPublicKey(key)
-	if err != nil {
-		return fmt.Errorf(`jwsbb.Verify: invalid key type %T. *ecdsa.PublicKey is required: %w`, key, err)
-	}
-
 	return dsig.Verify(pubkey, dsigAlg, payload, signature)
 }
 
@@ -138,6 +109,9 @@ func dispatchEdDSAVerify(key any, jwsAlg, dsigAlg string, payload, signature []b
 			if err := validateEd25519KeyShape(pub); err != nil {
 				return fmt.Errorf(`jwsbb.Verify: %w`, err)
 			}
+			if err := okp.ValidateEd25519PublicKey(pub); err != nil {
+				return fmt.Errorf(`jwsbb.Verify: %w`, err)
+			}
 			if err := validateEdDSACurve(jwsAlg, pub); err != nil {
 				return fmt.Errorf(`jwsbb.Verify: %w`, err)
 			}
@@ -152,6 +126,9 @@ func dispatchEdDSAVerify(key any, jwsAlg, dsigAlg string, payload, signature []b
 	}
 	pubkey := *pubkeyPtr
 
+	if err := okp.ValidateEd25519PublicKey(pubkey); err != nil {
+		return fmt.Errorf(`jwsbb.Verify: %w`, err)
+	}
 	if err := validateEdDSACurve(jwsAlg, pubkey); err != nil {
 		return fmt.Errorf(`jwsbb.Verify: %w`, err)
 	}

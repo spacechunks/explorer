@@ -15,7 +15,7 @@ The rest of this document focuses on developing the jwx library itself.
 
 ## Go Version
 
-This project requires **Go 1.26.0** or later. Check `go.mod` for the exact version.
+This project requires **Go 1.26.10** or later. Check `go.mod` for the exact version.
 
 ## GOEXPERIMENT
 
@@ -197,9 +197,24 @@ if expErr, ok := errors.AsType[jwt.TokenExpiredError](err); ok {
 | `jws` | `VerificationError()` | Signature verification failed |
 | `jwe` | `DecryptError()` | Decryption failed |
 
+## Internal Loops
+
+- ALWAYS keep loops inside jwx allocation-free where the API allows. Parse/verify/export paths run per request → per-call copies add up.
+- NEVER range over `jwk.Set.All()`, `jwk.Set.Fields()`, or `jwt.Token.Claims()` inside jwx. Each iteration copies the underlying slice/map so callers may mutate during the loop.
+- Walk a `jwk.Set` with `for i := range set.Len()` + `set.Key(i)` instead. `Key(i)` returning `false` → set shrank concurrently → stop.
+- `Fields()`/`Claims()`/`Keys()` have no copy-free equivalent → keep them off hot paths; read known names with `Get`.
+- `TestExportAll` subtest "Does not copy the set through All" fails if `jwk.ExportAll` calls `Set.All()`. Reuse its `allForbiddenSet` wrapper when guarding other internal loops.
+
 ## Testing
 
 Use `github.com/stretchr/testify/require` for assertions (not `assert`).
+
+## Consumer Guide Skill Validation
+
+- After changing exported API or behavior in `jwa`, `jwe`, `jwk`, `jws`, or `jwt`, MUST run applicable
+  `jwx-guide-v4` cases from `agents/plugin-tests/SELF-TEST.md` before handoff.
+- Install and cache latest repository skill before running cases. Follow `SELF-TEST.md` **Assumptions and setup**.
+- Report cases run and results in final response.
 
 ## Build Tags
 
@@ -258,7 +273,7 @@ Read linked doc BEFORE working in that area. No exceptions.
 | Understanding package relationships, imports | `agents/docs/dependencies.md` |
 | Working with errors, error handling patterns | `agents/docs/error-formatting.md` |
 | Code generation, options pattern, extension points, JSON/base64 backends | `agents/docs/internals.md` |
-| Extension modules (ES256K, Ed448, ML-DSA, ML-KEM, X448, compsig, asmbase64, jwkfetch) | `docs/10-extensions.md` |
+| Extension modules (ES256K, Ed448, ML-DSA, ML-KEM, PQ HPKE, X448, compsig, asmbase64, jwkfetch) | `docs/10-extensions.md` |
 | Companion modules, CI templates, `/jwx-companion-bulk` | `agents/docs/companions.md` |
 | Reverse-syncing action versions from companion workflows into templates | `agents/docs/companion-template-sync.md` |
 | Cutting a release / tagging a new version | `agents/docs/release.md` |

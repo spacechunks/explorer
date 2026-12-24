@@ -573,8 +573,8 @@ github.com/klauspost/cpuid/v2
 # github.com/lestrrat-go/blackmagic v1.0.4
 ## explicit; go 1.23
 github.com/lestrrat-go/blackmagic
-# github.com/lestrrat-go/dsig v1.4.0
-## explicit; go 1.25.0
+# github.com/lestrrat-go/dsig v1.5.0
+## explicit; go 1.26.10
 github.com/lestrrat-go/dsig
 github.com/lestrrat-go/dsig/internal/ecutil
 # github.com/lestrrat-go/httpcc v1.0.1
@@ -586,14 +586,15 @@ github.com/lestrrat-go/httprc/v3
 github.com/lestrrat-go/httprc/v3/errsink
 github.com/lestrrat-go/httprc/v3/proxysink
 github.com/lestrrat-go/httprc/v3/tracesink
-# github.com/lestrrat-go/jwx/v4 v4.5.0
-## explicit; go 1.26.0
+# github.com/lestrrat-go/jwx/v4 v4.7.2
+## explicit; go 1.26.10
 github.com/lestrrat-go/jwx/v4
 github.com/lestrrat-go/jwx/v4/cert
 github.com/lestrrat-go/jwx/v4/internal/base64
 github.com/lestrrat-go/jwx/v4/internal/ecutil
 github.com/lestrrat-go/jwx/v4/internal/json
 github.com/lestrrat-go/jwx/v4/internal/keyconv
+github.com/lestrrat-go/jwx/v4/internal/okp
 github.com/lestrrat-go/jwx/v4/internal/pool
 github.com/lestrrat-go/jwx/v4/internal/tokens
 github.com/lestrrat-go/jwx/v4/jwa
@@ -958,8 +959,6 @@ github.com/tklauser/go-sysconf
 github.com/tklauser/numcpus
 # github.com/valyala/fastjson v1.6.10
 ## explicit; go 1.24
-github.com/valyala/fastjson
-github.com/valyala/fastjson/fastfloat
 # github.com/vektra/mockery/v2 v2.53.7
 ## explicit; go 1.25.0
 github.com/vektra/mockery/v2
@@ -1111,7 +1110,6 @@ golang.org/x/crypto/curve25519
 golang.org/x/crypto/ed25519
 golang.org/x/crypto/internal/alias
 golang.org/x/crypto/internal/poly1305
-golang.org/x/crypto/pbkdf2
 golang.org/x/crypto/ssh
 golang.org/x/crypto/ssh/internal/bcrypt_pbkdf
 # golang.org/x/exp v0.0.0-20260820142414-ca536658362e
