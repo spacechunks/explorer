@@ -7,11 +7,11 @@ require (
 	buf.build/go/protovalidate v1.4.1
 	github.com/Oudwins/zog v0.23.0
 	github.com/amacneil/dbmate/v2 v2.36.0
-	github.com/aws/aws-sdk-go-v2 v1.48.2
-	github.com/aws/aws-sdk-go-v2/config v1.33.23
-	github.com/aws/aws-sdk-go-v2/credentials v1.21.5
-	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager v0.5.15
-	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.0
+	github.com/aws/aws-sdk-go-v2 v1.49.1
+	github.com/aws/aws-sdk-go-v2/config v1.33.30
+	github.com/aws/aws-sdk-go-v2/credentials v1.21.11
+	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager v0.6.6
+	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1
 	github.com/aws/smithy-go v1.29.0
 	github.com/cbergoon/merkletree v0.5.0
 	github.com/cilium/ebpf v0.22.0
@@ -80,20 +80,20 @@ require (
 	github.com/Azure/go-ansiterm v0.0.0-20250102033503-faa5f7b0171c // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
-	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.29 // indirect
-	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.11 // indirect
+	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.30 // indirect
+	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.13 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/s3/manager v1.22.17 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.14 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.14 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.14 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.27 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.15 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.14 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.14 // indirect
-	github.com/aws/aws-sdk-go-v2/service/signin v1.14.2 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sso v1.39.7 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.7 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sts v1.53.2 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.16 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.16 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.16 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.28 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.17 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.16 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.16 // indirect
+	github.com/aws/aws-sdk-go-v2/service/signin v1.15.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sso v1.40.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.45.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
