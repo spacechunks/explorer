@@ -51,7 +51,7 @@ type flavorVersion struct {
 	FlavorName      string
 	ChunkID         string
 	ChunkName       string
-	BaseImageURL    string
+	ServerVersion   string
 }
 
 func main() {
@@ -118,7 +118,7 @@ func main() {
 	for _, v := range versions {
 		if err := db.InsertJob(ctx, v.FlavorVersionID, string(resource.FlavorVersionBuildStatusBuildImage), job.CreateImage{
 			FlavorVersionID: v.FlavorVersionID,
-			BaseImage:       v.BaseImageURL,
+			ServerVersion:   v.ServerVersion,
 			OCIRegistry:     *ociRegistry,
 			ChunkID:         v.ChunkID,
 			ChunkName:       v.ChunkName,
@@ -160,7 +160,7 @@ func listFlavorVersions(
 			f.name,
 			c.id,
 			c.name,
-			mv.image_url
+			mv.version
 		FROM flavor_versions v
 		JOIN flavors f ON f.id = v.flavor_id
 		JOIN chunks c ON c.id = f.chunk_id
@@ -189,7 +189,7 @@ func listFlavorVersions(
 			&v.FlavorName,
 			&v.ChunkID,
 			&v.ChunkName,
-			&v.BaseImageURL,
+			&v.ServerVersion,
 		); err != nil {
 			return nil, fmt.Errorf("scan flavor version: %w", err)
 		}

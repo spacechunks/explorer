@@ -37,6 +37,7 @@ import (
 const (
 	FlavorID         = "019532bb-5582-7608-9a08-bb742a8174aa"
 	MinecraftVersion = "1.21.10"
+	ImageID          = "019f0a7e-6e97-7f1e-9d9a-3a6a8e7f3b1a"
 )
 
 func Chunk(mod ...func(c *resource.Chunk)) resource.Chunk {
@@ -128,6 +129,7 @@ func FlavorVersion(mod ...func(v *resource.FlavorVersion)) resource.FlavorVersio
 		CreatedAt:        time.Time{},
 		MinPlayers:       2,
 		MaxPlayers:       10,
+		ImageID:          ImageID,
 	}
 
 	for _, fn := range mod {

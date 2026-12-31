@@ -95,6 +95,7 @@ type FlavorVersion struct {
 	PresignedURL           *string                  `json:"presignedURL"`
 	MinPlayers             uint32                   `json:"minPlayers"`
 	MaxPlayers             uint32                   `json:"maxPlayers"`
+	ImageID                string                   `json:"imageId"`
 }
 
 /*
@@ -161,7 +162,8 @@ const (
  */
 
 type MinecraftVersion struct {
-	Version   string    `json:"version"`
-	ImageURL  string    `json:"imageURL"`
-	CreatedAt time.Time `json:"createdAt"`
+	Version        string    `json:"version"`
+	ImageURL       string    `json:"imageURL"`
+	CreatedAt      time.Time `json:"createdAt"`
+	ServerFlavorID string    `json:"serverFlavorId"`
 }

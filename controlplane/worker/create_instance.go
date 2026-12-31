@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/riverqueue/river"
+	"github.com/spacechunks/explorer/controlplane/chunk"
 	"github.com/spacechunks/explorer/controlplane/instance"
 	"github.com/spacechunks/explorer/controlplane/job"
 	"github.com/spacechunks/explorer/controlplane/serverapi"
@@ -36,7 +37,6 @@ import (
 type CreateInstanceWorkerConfig struct {
 	Timeout             time.Duration
 	StatusCheckInterval time.Duration
-	RegistryEndpoint    string
 }
 
 type CreateInstanceWorker struct {
@@ -44,6 +44,7 @@ type CreateInstanceWorker struct {
 
 	logger       *slog.Logger
 	insRepo      instance.Repository
+	chunkRepo    chunk.Repository
 	serverClient serverapi.Client
 	cfg          CreateInstanceWorkerConfig
 }
@@ -51,12 +52,14 @@ type CreateInstanceWorker struct {
 func NewCreateInstanceWorker(
 	logger *slog.Logger,
 	insRepo instance.Repository,
+	chunkRepo chunk.Repository,
 	serverClient serverapi.Client,
 	cfg CreateInstanceWorkerConfig,
 ) *CreateInstanceWorker {
 	return &CreateInstanceWorker{
 		logger:       logger,
 		insRepo:      insRepo,
+		chunkRepo:    chunkRepo,
 		serverClient: serverClient,
 		cfg:          cfg,
 	}
@@ -113,11 +116,18 @@ func (w *CreateInstanceWorker) Work(ctx context.Context, riverJob *river.Job[job
 	if ins.ServerID != nil {
 		serverID = *ins.ServerID
 	} else {
-		image := fmt.Sprintf("%s/%s:base", w.cfg.RegistryEndpoint, ins.FlavorVersion.ID)
+		mcVersion, err := w.chunkRepo.GetMinecraftVersionByVersion(ctx, ins.FlavorVersion.MinecraftVersion)
+		if err != nil {
+			return fmt.Errorf("minecraft version: %w", err)
+		}
+
+		if ins.FlavorVersion.ImageID == "" {
+			return fmt.Errorf("flavor version %s has no image id set", ins.FlavorVersion.ID)
+		}
 
 		// FIXME: list servers and try to find a server with label that contains the instance id.
 		//        the way it is right now we still orphan servers if update instance fails.
-		id, err := w.serverClient.CreateServer(ctx, ins.ID, image)
+		id, err := w.serverClient.CreateMinigameServer(ctx, ins.ID, mcVersion.ServerFlavorID, ins.FlavorVersion.ImageID, nil)
 		if err != nil {
 			return fmt.Errorf("create server: %w", err)
 		}
@@ -135,7 +145,7 @@ func (w *CreateInstanceWorker) Work(ctx context.Context, riverJob *river.Job[job
 	for {
 		select {
 		case <-ticker.C:
-			status, err := w.serverClient.GetServer(ctx, serverID)
+			status, err := w.serverClient.GetMinigameServer(ctx, serverID)
 			if err != nil {
 				if errors.Is(err, serverapi.ErrServerNotFound) {
 					w.logger.InfoContext(
@@ -206,7 +216,7 @@ func (w *CreateInstanceWorker) Work(ctx context.Context, riverJob *river.Job[job
 					"server_id", serverID,
 					"instance_id", riverJob.Args.InstanceID,
 				)
-				if err := w.serverClient.DeleteServer(ctx, serverID); err != nil {
+				if err := w.serverClient.DeleteMinigameServer(ctx, serverID); err != nil {
 					w.logger.ErrorContext(ctx, "failed to delete errored server", "server_id", serverID, "err", err)
 				}
 
@@ -231,7 +241,7 @@ func (w *CreateInstanceWorker) Work(ctx context.Context, riverJob *river.Job[job
 		case <-ctx.Done():
 			// ctx is already done at this point, so use a fresh one to
 			// still be able to clean up the server via the server api.
-			if err := w.serverClient.DeleteServer(context.Background(), serverID); err != nil {
+			if err := w.serverClient.DeleteMinigameServer(context.Background(), serverID); err != nil {
 				w.logger.ErrorContext(ctx, "failed to delete server after job timeout", "server_id", serverID, "err", err)
 			}
 

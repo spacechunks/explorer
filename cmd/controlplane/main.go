@@ -51,6 +51,7 @@ func main() {
 		ociRegistryPass          = fs.String("oci-registry-pass", "", "oci registry password used for authentication against configured oci registry")                                                            //nolint:lll
 		imageCacheDir            = fs.String("image-cache-dir", "/tmp/explorer-images", "directory used to cache base image")                                                                                     //nolint:lll
 		imagePlatform            = fs.String("image-platform", "linux/amd64", "the platform that will be specified when pulling the base image. must match with all configured platformd hosts e.g. linux/amd64") //nolint:lll
+		imageStatusCheckInterval = fs.Duration("image-status-check-interval", 3*time.Second, "how often the server api should be polled for the uploaded image's status")                                         //nolint:lll
 		checkJobTimeout          = fs.Duration("checkpoint-job-timeout", 5*time.Minute, "when to abort the checkpointing job")                                                                                    //nolint:lll
 		checkStatusCheckInterval = fs.Duration("checkpoint-status-check-interval", 3*time.Second, "how often the status check endpoint for a checkpoint should be called")                                        //nolint:lll
 		serverAPIEndpoint        = fs.String("server-api-endpoint", "", "base url of the control plane server api used to manage minigame servers")                                                               //nolint:lll
@@ -97,6 +98,7 @@ func main() {
 			OCIRegistryPass:               *ociRegistryPass,
 			ImageCacheDir:                 *imageCacheDir,
 			ImagePlatform:                 *imagePlatform,
+			ImageStatusCheckInterval:      *imageStatusCheckInterval,
 			CheckpointJobTimeout:          *checkJobTimeout,
 			CheckpointStatusCheckInterval: *checkStatusCheckInterval,
 			ServerAPIEndpoint:             *serverAPIEndpoint,

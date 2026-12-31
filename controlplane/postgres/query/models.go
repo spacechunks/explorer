@@ -209,6 +209,7 @@ type FlavorVersion struct {
 	MinecraftVersion       string
 	MinPlayers             int32
 	MaxPlayers             int32
+	ImageID                *string
 }
 
 type FlavorVersionArchive struct {
@@ -239,9 +240,10 @@ type Instance struct {
 }
 
 type MinecraftVersion struct {
-	Version   string
-	CreatedAt pgtype.Timestamptz
-	ImageUrl  string
+	Version        string
+	CreatedAt      pgtype.Timestamptz
+	ImageUrl       string
+	ServerFlavorID string
 }
 
 type Node struct {

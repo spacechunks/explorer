@@ -19,6 +19,9 @@
 package controlplane
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha1"
 	"fmt"
@@ -26,64 +29,76 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/google/go-cmp/cmp"
-	"github.com/google/go-containerregistry/pkg/name"
-	ociv1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/spacechunks/explorer/controlplane/blob"
 	"github.com/spacechunks/explorer/controlplane/job"
 	"github.com/spacechunks/explorer/internal/file"
-	"github.com/spacechunks/explorer/internal/image"
-	imgtestdata "github.com/spacechunks/explorer/internal/image/testdata"
 	"github.com/spacechunks/explorer/internal/ptr"
 	"github.com/spacechunks/explorer/internal/resource"
-	"github.com/spacechunks/explorer/internal/tarhelper"
 	"github.com/spacechunks/explorer/test"
 	"github.com/spacechunks/explorer/test/fixture"
 	"github.com/spacechunks/explorer/test/functional/controlplane/testdata"
 	"github.com/stretchr/testify/require"
 )
 
-var auth = remote.WithAuth(&image.Auth{
-	Username: fixture.OCIRegsitryUser,
-	Password: fixture.OCIRegistryPass,
-})
+const imageWorkerServerVersion = "1.20.4"
+
+// buildServerTarGz builds a server tarball in the shape the image worker
+// expects: server.jar at the root and, optionally, plugin files under
+// plugins/, both relative to the server root.
+func buildServerTarGz(t *testing.T) []byte {
+	var buf bytes.Buffer
+
+	gzw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gzw)
+
+	files := map[string]string{
+		"server.jar":              "fake-server-jar",
+		"plugins/test-plugin.jar": "fake-plugin-jar",
+	}
+
+	for name, content := range files {
+		require.NoError(t, tw.WriteHeader(&tar.Header{
+			Typeflag: tar.TypeReg,
+			Name:     name,
+			Size:     int64(len(content)),
+			Mode:     0644,
+		}))
+
+		_, err := tw.Write([]byte(content))
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, tw.Close())
+	require.NoError(t, gzw.Close())
+
+	return buf.Bytes()
+}
 
 func imageWorkerSetup(
 	t *testing.T,
 	ctx context.Context,
 	c *resource.Chunk,
-	auth remote.Option,
 	changeSet []byte,
-) (*fixture.Postgres, string, name.Reference) {
+) (*fixture.Postgres, *fixture.FakeServerAPI) {
 	var (
-		pg               = fixture.NewPostgres()
-		registryEndpoint = fixture.RunRegistry(t)
-		fakes3           = fixture.RunFakeS3(t)
+		pg            = fixture.NewPostgres()
+		fakeServerAPI = fixture.NewFakeServerAPI(t)
+		fakes3        = fixture.RunFakeS3(t)
 	)
 
 	pg.Run(t, ctx)
-	pg.CreateRiverClient(t)
+	pg.CreateRiverClient(t, fixture.WithRiverServerAPIEndpoint(fakeServerAPI.URL))
 	pg.InsertMinecraftVersion(t)
 	pg.CreateChunk(t, c, fixture.CreateOptionsAll)
 
-	pusher, err := remote.NewPusher(auth)
-	require.NoError(t, err)
-
-	baseImgRef, err := name.ParseReference(fmt.Sprintf("%s/%s", registryEndpoint, fixture.BaseImage))
-	require.NoError(t, err)
-
-	err = pusher.Push(ctx, baseImgRef, imgtestdata.Image(t))
-	require.NoError(t, err)
-
+	fakes3.UploadObject(t, blob.ServerKey(imageWorkerServerVersion), buildServerTarGz(t))
 	fakes3.UploadObject(t, blob.ChangeSetKey(c.Flavors[0].Versions[0].ID), changeSet)
 
-	return pg, registryEndpoint, baseImgRef
+	return pg, fakeServerAPI
 }
 
 func TestImageWorkerCreatesImageWithNoMissingFiles(t *testing.T) {
@@ -95,18 +110,19 @@ func TestImageWorkerCreatesImageWithNoMissingFiles(t *testing.T) {
 		}))
 	)
 
-	pg, endpoint, baseImgRef := imageWorkerSetup(t, ctx, c, auth, testdata.FullChangeSetFile)
+	pg, fakeServerAPI := imageWorkerSetup(t, ctx, c, testdata.FullChangeSetFile)
 
 	flavorVersionID := c.Flavors[0].Versions[0].ID
 
 	err := pg.DB.InsertJob(ctx, flavorVersionID, string(resource.FlavorVersionBuildStatusBuildImage), job.CreateImage{
 		FlavorVersionID: flavorVersionID,
-		BaseImage:       baseImgRef.String(),
-		OCIRegistry:     endpoint,
+		ServerVersion:   imageWorkerServerVersion,
+		OCIRegistry:     "example.com",
 	})
 	require.NoError(t, err)
 
-	checkImage(t, ctx, auth, endpoint, flavorVersionID, fileHashes)
+	checkImageCreated(t, ctx, pg, fakeServerAPI, flavorVersionID)
+	requireImageUploaded(t, fakeServerAPI, flavorVersionID)
 }
 
 func TestImageWorkerCreatesImageWithMissingFilesDownloadedFromBlobStore(t *testing.T) {
@@ -128,13 +144,9 @@ func TestImageWorkerCreatesImageWithMissingFilesDownloadedFromBlobStore(t *testi
 			})
 			tmp.Flavors[0].Versions[0].FileHashes = fileHashes
 		}))
-		auth = remote.WithAuth(&image.Auth{
-			Username: fixture.OCIRegsitryUser,
-			Password: fixture.OCIRegistryPass,
-		})
 	)
 
-	pg, endpoint, baseImgRef := imageWorkerSetup(t, ctx, c, auth, testdata.AddTestFileChangeSet)
+	pg, fakeServerAPI := imageWorkerSetup(t, ctx, c, testdata.AddTestFileChangeSet)
 
 	var (
 		flavorVersionID = c.Flavors[0].Versions[0].ID
@@ -160,12 +172,115 @@ func TestImageWorkerCreatesImageWithMissingFilesDownloadedFromBlobStore(t *testi
 
 	err = pg.DB.InsertJob(ctx, flavorVersionID, string(resource.FlavorVersionBuildStatusBuildImage), job.CreateImage{
 		FlavorVersionID: flavorVersionID,
-		BaseImage:       baseImgRef.String(),
-		OCIRegistry:     endpoint,
+		ServerVersion:   imageWorkerServerVersion,
+		OCIRegistry:     "example.com",
 	})
 	require.NoError(t, err)
 
-	checkImage(t, ctx, auth, endpoint, flavorVersionID, fileHashes)
+	checkImageCreated(t, ctx, pg, fakeServerAPI, flavorVersionID)
+	requireImageUploaded(t, fakeServerAPI, flavorVersionID)
+}
+
+// TestImageWorkerReusesExistingImage ensures that if an image with a name
+// matching the flavor version id already exists on the server api, the
+// worker reuses it instead of creating a duplicate.
+func TestImageWorkerReusesExistingImage(t *testing.T) {
+	var (
+		ctx        = context.Background()
+		fileHashes = testdata.ComputeFileHashes(t, "./testdata/serverdata")
+		c          = ptr.Pointer(fixture.Chunk(func(tmp *resource.Chunk) {
+			tmp.Flavors[0].Versions[0].FileHashes = fileHashes
+		}))
+	)
+
+	pg, fakeServerAPI := imageWorkerSetup(t, ctx, c, testdata.FullChangeSetFile)
+
+	flavorVersionID := c.Flavors[0].Versions[0].ID
+
+	existing := fakeServerAPI.CreateExistingImage(t, flavorVersionID)
+
+	err := pg.DB.InsertJob(ctx, flavorVersionID, string(resource.FlavorVersionBuildStatusBuildImage), job.CreateImage{
+		FlavorVersionID: flavorVersionID,
+		ServerVersion:   imageWorkerServerVersion,
+		OCIRegistry:     "example.com",
+	})
+	require.NoError(t, err)
+
+	checkImageCreated(t, ctx, pg, fakeServerAPI, flavorVersionID)
+
+	images := fakeServerAPI.Images()
+	require.Len(t, images, 1, "worker must not have created a duplicate image")
+	require.Equal(t, existing.ID, images[0].ID)
+	require.Empty(t, images[0].Uploaded, "worker must not re-upload an already uploaded image")
+
+	version, err := pg.DB.FlavorVersionByID(ctx, flavorVersionID)
+	require.NoError(t, err)
+	require.Equal(t, existing.ID, version.ImageID)
+}
+
+// TestImageWorkerFailsWhenImageEntersErrorState ensures that if the image
+// enters state "error" after being uploaded, the worker fails the job
+// instead of marking the flavor version build as completed.
+func TestImageWorkerFailsWhenImageEntersErrorState(t *testing.T) {
+	var (
+		ctx        = context.Background()
+		fileHashes = testdata.ComputeFileHashes(t, "./testdata/serverdata")
+		c          = ptr.Pointer(fixture.Chunk(func(tmp *resource.Chunk) {
+			tmp.Flavors[0].Versions[0].FileHashes = fileHashes
+		}))
+	)
+
+	pg, fakeServerAPI := imageWorkerSetup(t, ctx, c, testdata.FullChangeSetFile)
+
+	flavorVersionID := c.Flavors[0].Versions[0].ID
+
+	fakeServerAPI.FailImageUpload(flavorVersionID)
+
+	err := pg.DB.InsertJob(ctx, flavorVersionID, string(resource.FlavorVersionBuildStatusBuildImage), job.CreateImage{
+		FlavorVersionID: flavorVersionID,
+		ServerVersion:   imageWorkerServerVersion,
+		OCIRegistry:     "example.com",
+	})
+	require.NoError(t, err)
+
+	// the job gets retried a few times before being given up on, so this
+	// needs more headroom than checkImageCreated's happy-path timeout.
+	var (
+		timeoutCtx, cancel = context.WithTimeout(ctx, 40*time.Second)
+		ticker             = time.NewTicker(1 * time.Second)
+	)
+
+	defer cancel()
+
+	for {
+		select {
+		case <-timeoutCtx.Done():
+			t.Fatal("timout reached")
+			return
+		case <-ticker.C:
+			version, err := pg.DB.FlavorVersionByID(ctx, flavorVersionID)
+			require.NoError(t, err)
+
+			switch version.BuildStatus {
+			case resource.FlavorVersionBuildStatusCompleted:
+				t.Fatal("build must not succeed if the image entered state error")
+				return
+			case resource.FlavorVersionBuildStatusBuildImageFailed:
+				return
+			default:
+				continue
+			}
+		}
+	}
+}
+
+func requireImageUploaded(t *testing.T, fakeServerAPI *fixture.FakeServerAPI, flavorVersionID string) {
+	images := fakeServerAPI.Images()
+	idx := slices.IndexFunc(images, func(img fixture.FakeServerAPIImage) bool {
+		return img.Name == flavorVersionID
+	})
+	require.NotEqual(t, -1, idx, "expected an image named after the flavor version id to exist")
+	require.NotEmpty(t, images[idx].Uploaded, "expected image contents to have been uploaded")
 }
 
 func TestResourcePackWorkerRunsSuccessfully(t *testing.T) {
@@ -256,13 +371,12 @@ func TestResourcePackWorkerRunsSuccessfully(t *testing.T) {
 	}
 }
 
-func checkImage(
+func checkImageCreated(
 	t *testing.T,
 	ctx context.Context,
-	auth remote.Option,
-	endpoint string,
+	pg *fixture.Postgres,
+	fakeServerAPI *fixture.FakeServerAPI,
 	flavorVersionID string,
-	fileHashes []file.Hash,
 ) {
 	var (
 		timeoutCtx, cancel = context.WithTimeout(ctx, 20*time.Second)
@@ -277,85 +391,26 @@ func checkImage(
 			t.Fatal("timout reached")
 			return
 		case <-ticker.C:
-			reg, err := name.NewRegistry(endpoint)
+			version, err := pg.DB.FlavorVersionByID(ctx, flavorVersionID)
 			require.NoError(t, err)
 
-			p, err := remote.NewPuller(auth)
-			require.NoError(t, err)
+			switch version.BuildStatus {
+			case resource.FlavorVersionBuildStatusBuildImageFailed:
+				t.Fatal("image build failed")
+				return
+			case resource.FlavorVersionBuildStatusCompleted:
+				images := fakeServerAPI.Images()
+				idx := slices.IndexFunc(images, func(img fixture.FakeServerAPIImage) bool {
+					return img.Name == flavorVersionID
+				})
+				require.NotEqual(t, -1, idx, "expected an image named after the flavor version id to exist")
+				require.Equal(t, images[idx].ID, version.ImageID)
+				require.Equal(t, "created", images[idx].State, "expected image to have been uploaded")
 
-			cat, err := p.Catalog(ctx, reg)
-			require.NoError(t, err)
-
-			if !slices.Contains(cat, flavorVersionID) {
+				return
+			default:
 				continue
 			}
-
-			ref, err := name.ParseReference(fmt.Sprintf("%s/%s:base", endpoint, flavorVersionID))
-			require.NoError(t, err)
-
-			_, err = p.Head(ctx, ref)
-			if err != nil {
-				fmt.Println("head image:", err)
-				continue
-			}
-
-			img, err := remote.Image(ref, auth)
-			require.NoError(t, err)
-
-			want := make([]string, 0)
-			for _, fh := range fileHashes {
-				want = append(want, "opt/paper/"+fh.Path)
-			}
-
-			checkLayers(t, img, want)
-			return
 		}
-	}
-}
-
-func checkLayers(t *testing.T, img ociv1.Image, want []string) {
-	layers, err := img.Layers()
-	require.NoError(t, err)
-
-	tmpDir := t.TempDir()
-	errors := make([]string, 0)
-
-	sort.Slice(want, func(i, j int) bool {
-		return strings.Compare(want[i], want[j]) < 0
-	})
-
-	for _, l := range layers {
-		rc, err := l.Compressed()
-		require.NoError(t, err)
-
-		defer rc.Close()
-
-		h, err := l.Digest()
-		require.NoError(t, err)
-
-		dest := filepath.Join(tmpDir, h.Hex)
-
-		paths, err := tarhelper.Untar(rc, dest)
-		require.NoError(t, err)
-
-		got := make([]string, 0)
-		for _, p := range paths {
-			got = append(got, strings.ReplaceAll(p, dest+"/", ""))
-		}
-
-		sort.Slice(got, func(i, j int) bool {
-			return strings.Compare(got[i], got[j]) < 0
-		})
-
-		if d := cmp.Diff(want, got); d == "" {
-			return
-		} else {
-			errors = append(errors, d)
-		}
-	}
-
-	for _, err := range errors {
-		fmt.Println(err)
-		fmt.Println("=========")
 	}
 }

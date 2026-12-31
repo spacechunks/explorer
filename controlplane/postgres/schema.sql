@@ -178,7 +178,8 @@ CREATE TABLE public.flavor_versions (
     presigned_url character varying,
     minecraft_version character varying NOT NULL,
     min_players integer DEFAULT 1 NOT NULL,
-    max_players integer DEFAULT 1 NOT NULL
+    max_players integer DEFAULT 1 NOT NULL,
+    image_id uuid
 );
 
 
@@ -221,7 +222,8 @@ CREATE TABLE public.instances (
 CREATE TABLE public.minecraft_versions (
     version character varying NOT NULL,
     created_at timestamp with time zone DEFAULT now(),
-    image_url character varying(256) NOT NULL
+    image_url character varying(256) NOT NULL,
+    server_flavor_id uuid NOT NULL
 );
 
 
@@ -729,4 +731,6 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260825133124'),
     ('20261128183911'),
     ('20261128184358'),
-    ('20261128214120');
+    ('20261128214120'),
+    ('20261231185036'),
+    ('20261231200000');

@@ -366,7 +366,7 @@ func (s *svc) BuildFlavorVersion(ctx context.Context, versionID string) error {
 
 	if err := s.jobClient.InsertJob(ctx, versionID, string(resource.FlavorVersionBuildStatusBuildImage), job.CreateImage{
 		FlavorVersionID: versionID,
-		BaseImage:       mcVersion.ImageURL,
+		ServerVersion:   mcVersion.Version,
 		OCIRegistry:     s.cfg.Registry,
 		SpanContext:     spanCtx,
 		ChunkID:         c.ID,

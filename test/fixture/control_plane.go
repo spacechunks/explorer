@@ -44,6 +44,7 @@ import (
 const (
 	ControlPlaneAddr        = "localhost:9012"
 	BaseImage               = "base-image:latest"
+	ServerFlavorID          = "00000000-0000-0000-0000-000000000001"
 	OAuthAllowedAudience    = "public-functest-client"
 	OAuthTokenIssuer        = "http://localhost:3081"
 	ResourcePackTemplateKey = "explorer/pack_template.zip"
@@ -112,9 +113,10 @@ func (c ControlPlane) Run(t *testing.T, opts ...ControlPlaneRunOption) {
 	// seed data that is globally needed
 	_, err := c.Postgres.Pool.Exec(
 		ctx,
-		`INSERT INTO minecraft_versions (version, image_url) VALUES ($1, $2)`,
+		`INSERT INTO minecraft_versions (version, image_url, server_flavor_id) VALUES ($1, $2, $3)`,
 		MinecraftVersion,
 		fmt.Sprintf("%s/base-image:latest", defaultOpts.OCIRegistryEndpoint),
+		ServerFlavorID,
 	)
 	require.NoError(t, err)
 
@@ -142,6 +144,7 @@ func (c ControlPlane) Run(t *testing.T, opts ...ControlPlaneRunOption) {
 				OCIRegistryPass:               OCIRegistryPass,
 				ImageCacheDir:                 t.TempDir(),
 				ImagePlatform:                 "",
+				ImageStatusCheckInterval:      200 * time.Millisecond,
 				CheckpointJobTimeout:          20 * time.Second,
 				CheckpointStatusCheckInterval: 1 * time.Second,
 				ServerAPIEndpoint:             defaultOpts.ServerAPIEndpoint,

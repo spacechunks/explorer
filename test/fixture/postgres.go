@@ -127,10 +127,10 @@ func (p *Postgres) Run(t *testing.T, ctx context.Context) {
 // case.
 //
 // also needs to be called AFTER [Postgres.Run].
-func (p *Postgres) CreateRiverClient(t *testing.T) {
+func (p *Postgres) CreateRiverClient(t *testing.T, opts ...PostgresRiverClientOption) {
 	ctx := context.Background()
 
-	riverClient := p.newRiverClient(t)
+	riverClient := p.newRiverClient(t, opts...)
 
 	err := riverClient.Start(ctx)
 	require.NoError(t, err)
@@ -149,13 +149,35 @@ func (p *Postgres) CreateRiverClient(t *testing.T) {
 // plane fixture.
 //
 // also needs to be called AFTER [Postgres.Run].
-func (p *Postgres) AttachRiverClient(t *testing.T) {
-	p.newRiverClient(t)
+func (p *Postgres) AttachRiverClient(t *testing.T, opts ...PostgresRiverClientOption) {
+	p.newRiverClient(t, opts...)
 }
 
-func (p *Postgres) newRiverClient(t *testing.T) *river.Client[pgx.Tx] {
+type PostgresRiverClientOption func(*postgresRiverClientOptions)
+
+type postgresRiverClientOptions struct {
+	ServerAPIEndpoint string
+}
+
+// WithRiverServerAPIEndpoint overrides the server api endpoint the river
+// client's workers will use, e.g. the url of a [FakeServerAPI].
+func WithRiverServerAPIEndpoint(endpoint string) PostgresRiverClientOption {
+	return func(opts *postgresRiverClientOptions) {
+		opts.ServerAPIEndpoint = endpoint
+	}
+}
+
+func (p *Postgres) newRiverClient(t *testing.T, opts ...PostgresRiverClientOption) *river.Client[pgx.Tx] {
 	if p.Pool == nil || p.DB == nil {
 		t.Fatal("db connection is nil, call after Run")
+	}
+
+	options := postgresRiverClientOptions{
+		ServerAPIEndpoint: "http://localhost:5001",
+	}
+
+	for _, opt := range opts {
+		opt(&options)
 	}
 
 	var (
@@ -176,7 +198,8 @@ func (p *Postgres) newRiverClient(t *testing.T) *river.Client[pgx.Tx] {
 		5*time.Second,
 		1*time.Second,
 		worker.CreateImageWorkerConfig{
-			ImagePlatform: runtime.GOOS + "/" + runtime.GOARCH,
+			ImagePlatform:            runtime.GOOS + "/" + runtime.GOARCH,
+			ImageStatusCheckInterval: 200 * time.Millisecond,
 		},
 		worker.CreateCheckpointWorkerConfig{
 			Timeout:             5 * time.Second,
@@ -188,9 +211,8 @@ func (p *Postgres) newRiverClient(t *testing.T) *river.Client[pgx.Tx] {
 		worker.CreateInstanceWorkerConfig{
 			Timeout:             5 * time.Second,
 			StatusCheckInterval: 1 * time.Second,
-			RegistryEndpoint:    "http://localhost:5000",
 		},
-		serverapi.NewClient("http://localhost:5001"),
+		serverapi.NewClient(options.ServerAPIEndpoint),
 		p.DB,
 		p.DB,
 	)
@@ -327,13 +349,23 @@ func (p *Postgres) CreateFlavorVersion(t *testing.T, flavorID string, version *r
 	created, err := p.DB.CreateFlavorVersion(ctx, flavorID, *version, "")
 	require.NoError(t, err)
 
-	q := `UPDATE flavor_versions SET build_status = $1 WHERE id = $2`
-	_, err = p.Pool.Exec(ctx, q, version.BuildStatus, created.ID)
+	q := `UPDATE flavor_versions SET build_status = $1, image_id = $2 WHERE id = $3`
+	_, err = p.Pool.Exec(ctx, q, version.BuildStatus, nullIfEmptyStr(version.ImageID), created.ID)
 	require.NoError(t, err)
 
 	created.BuildStatus = version.BuildStatus
+	created.ImageID = version.ImageID
 
 	*version = created
+}
+
+// nullIfEmptyStr returns nil for an empty string, so it can be used as a
+// "no value" parameter for a nullable column.
+func nullIfEmptyStr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 func (p *Postgres) CreateUser(t *testing.T, u *resource.User) {
@@ -363,9 +395,10 @@ func (p *Postgres) InsertMinecraftVersion(t *testing.T) {
 	ctx := context.Background()
 	_, err := p.Pool.Exec(
 		ctx,
-		`INSERT INTO minecraft_versions (version, image_url) VALUES ($1, $2)`,
+		`INSERT INTO minecraft_versions (version, image_url, server_flavor_id) VALUES ($1, $2, $3)`,
 		MinecraftVersion,
 		"http://example.com/minecraft",
+		ServerFlavorID,
 	)
 	require.NoError(t, err)
 }

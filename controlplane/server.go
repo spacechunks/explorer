@@ -157,7 +157,8 @@ func (s *Server) Run(ctx context.Context) error {
 		s.cfg.ArchiveInterval,
 		s.cfg.CheckInstancesInterval,
 		worker.CreateImageWorkerConfig{
-			ImagePlatform: s.cfg.ImagePlatform,
+			ImagePlatform:            s.cfg.ImagePlatform,
+			ImageStatusCheckInterval: s.cfg.ImageStatusCheckInterval,
 		},
 		worker.CreateCheckpointWorkerConfig{
 			Timeout:             s.cfg.CheckpointJobTimeout,
@@ -175,7 +176,6 @@ func (s *Server) Run(ctx context.Context) error {
 		worker.CreateInstanceWorkerConfig{
 			Timeout:             s.cfg.InstanceJobTimeout,
 			StatusCheckInterval: s.cfg.InstanceStatusCheckInterval,
-			RegistryEndpoint:    s.cfg.OCIRegistry,
 		},
 		serverClient,
 		db,
@@ -413,6 +413,7 @@ func CreateRiverClient(
 		jobClient,
 		blobStore,
 		imgWorkerCfg,
+		serverClient,
 	)
 
 	if err := river.AddWorkerSafely[job.CreateImage](workers, imgWorker); err != nil {
@@ -445,6 +446,7 @@ func CreateRiverClient(
 	insWorker := worker.NewCreateInstanceWorker(
 		logger.With("component", "instance-worker"),
 		insRepo,
+		chunkRepo,
 		serverClient,
 		insWorkerCfg,
 	)

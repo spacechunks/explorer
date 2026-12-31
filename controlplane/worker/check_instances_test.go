@@ -52,8 +52,8 @@ func TestCheckInstancesWorkerServerStillExists(t *testing.T) {
 		Return([]resource.InstanceServerRef{ref}, nil)
 
 	mockServerClient.EXPECT().
-		GetServer(mocky.Anything, ref.ServerID).
-		Return(serverapi.Status{State: serverapi.StateRunning}, nil)
+		GetMinigameServer(mocky.Anything, ref.ServerID).
+		Return(serverapi.MinigameServer{State: serverapi.StateRunning}, nil)
 
 	w := worker.NewCheckInstancesWorker(logger, mockInsRepo, mockServerClient)
 
@@ -78,8 +78,8 @@ func TestCheckInstancesWorkerServerNotFoundRemovesInstance(t *testing.T) {
 		Return([]resource.InstanceServerRef{ref}, nil)
 
 	mockServerClient.EXPECT().
-		GetServer(mocky.Anything, ref.ServerID).
-		Return(serverapi.Status{}, serverapi.ErrServerNotFound)
+		GetMinigameServer(mocky.Anything, ref.ServerID).
+		Return(serverapi.MinigameServer{}, serverapi.ErrServerNotFound)
 
 	mockInsRepo.EXPECT().
 		ApplyStatusReports(mocky.Anything, []resource.InstanceStatusReport{
@@ -114,12 +114,12 @@ func TestCheckInstancesWorkerBatchesRemovals(t *testing.T) {
 		Return(refs, nil)
 
 	mockServerClient.EXPECT().
-		GetServer(mocky.Anything, "server-1").
-		Return(serverapi.Status{}, serverapi.ErrServerNotFound)
+		GetMinigameServer(mocky.Anything, "server-1").
+		Return(serverapi.MinigameServer{}, serverapi.ErrServerNotFound)
 
 	mockServerClient.EXPECT().
-		GetServer(mocky.Anything, "server-2").
-		Return(serverapi.Status{}, serverapi.ErrServerNotFound)
+		GetMinigameServer(mocky.Anything, "server-2").
+		Return(serverapi.MinigameServer{}, serverapi.ErrServerNotFound)
 
 	mockInsRepo.EXPECT().
 		ApplyStatusReports(mocky.Anything, []resource.InstanceStatusReport{
@@ -159,12 +159,12 @@ func TestCheckInstancesWorkerGetServerTransientErrorKeepsGoing(t *testing.T) {
 		Return(refs, nil)
 
 	mockServerClient.EXPECT().
-		GetServer(mocky.Anything, "server-1").
-		Return(serverapi.Status{}, errors.New("transient error"))
+		GetMinigameServer(mocky.Anything, "server-1").
+		Return(serverapi.MinigameServer{}, errors.New("transient error"))
 
 	mockServerClient.EXPECT().
-		GetServer(mocky.Anything, "server-2").
-		Return(serverapi.Status{}, serverapi.ErrServerNotFound)
+		GetMinigameServer(mocky.Anything, "server-2").
+		Return(serverapi.MinigameServer{}, serverapi.ErrServerNotFound)
 
 	mockInsRepo.EXPECT().
 		ApplyStatusReports(mocky.Anything, []resource.InstanceStatusReport{
@@ -200,8 +200,8 @@ func TestCheckInstancesWorkerApplyStatusReportsFailurePropagates(t *testing.T) {
 		Return([]resource.InstanceServerRef{ref}, nil)
 
 	mockServerClient.EXPECT().
-		GetServer(mocky.Anything, ref.ServerID).
-		Return(serverapi.Status{}, serverapi.ErrServerNotFound)
+		GetMinigameServer(mocky.Anything, ref.ServerID).
+		Return(serverapi.MinigameServer{}, serverapi.ErrServerNotFound)
 
 	mockInsRepo.EXPECT().
 		ApplyStatusReports(mocky.Anything, []resource.InstanceStatusReport{
