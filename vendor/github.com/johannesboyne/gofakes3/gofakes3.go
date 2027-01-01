@@ -6,11 +6,12 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"math"
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -462,6 +463,7 @@ func (g *GoFakeS3) getObject(
 	var obj *Object
 
 	{ // get object from backend
+		versionID = g.unversionedNull(versionID)
 		if versionID == "" {
 			obj, err = g.storage.GetObject(bucket, object, rnge)
 			if err != nil {
@@ -496,6 +498,13 @@ func (g *GoFakeS3) getObject(
 	// Writes Content-Length, and Content-Range if applicable:
 	obj.Range.writeHeader(obj.Size, w)
 	if obj.Range != nil {
+		// The stored checksum covers the whole object; SDKs check it against
+		// the partial body and fail.
+		for hk := range w.Header() {
+			if strings.HasPrefix(hk, "X-Amz-Checksum-") {
+				w.Header().Del(hk)
+			}
+		}
 		w.WriteHeader(http.StatusPartialContent)
 	}
 
@@ -527,9 +536,7 @@ func (g *GoFakeS3) writeGetOrHeadObjectResponse(obj *Object, w http.ResponseWrit
 		return KeyNotFound(obj.Name)
 	}
 
-	for mk, mv := range obj.Metadata {
-		w.Header().Set(mk, mv)
-	}
+	writeMetadataHeaders(w.Header(), obj.Metadata)
 
 	if obj.VersionID != "" {
 		w.Header().Set("x-amz-version-id", string(obj.VersionID))
@@ -562,6 +569,17 @@ func (g *GoFakeS3) writeGetOrHeadObjectResponse(obj *Object, w http.ResponseWrit
 	return nil
 }
 
+// unversionedNull maps the version ID of a request to the one to look up.
+// Without a VersionedBackend, an object has no versions and is its own null
+// version, so '?versionId=null' names the object itself. A VersionedBackend is
+// given "null" as it is.
+func (g *GoFakeS3) unversionedNull(versionID VersionID) VersionID {
+	if g.versioned == nil && versionID == nullVersionID {
+		return ""
+	}
+	return versionID
+}
+
 // headObject retrieves only meta information of an object and not the whole.
 func (g *GoFakeS3) headObject(
 	bucket, object string,
@@ -576,7 +594,16 @@ func (g *GoFakeS3) headObject(
 		return err
 	}
 
-	obj, err := g.storage.HeadObject(bucket, object)
+	var obj *Object
+	var err error
+	versionID = g.unversionedNull(versionID)
+	if versionID == "" {
+		obj, err = g.storage.HeadObject(bucket, object)
+	} else if g.versioned == nil {
+		return ErrNotImplemented
+	} else {
+		obj, err = g.versioned.HeadObjectVersion(bucket, object, versionID)
+	}
 	if err != nil {
 		return err
 	}
@@ -650,6 +677,23 @@ func (g *GoFakeS3) createObjectBrowserUpload(bucket string, w http.ResponseWrite
 	if err != nil {
 		return err
 	}
+	// The metadata size limit does not cover the tags, so their own limits
+	// have to hold here as well.
+	if err := validateTaggingHeader(meta); err != nil {
+		return err
+	}
+	// A form sends the tags of the object in the field 'tagging', as the XML
+	// that PutObjectTagging takes.
+	if values := r.MultipartForm.Value["tagging"]; len(values) > 0 && values[0] != "" {
+		tags, err := parseTaggingXML([]byte(values[0]))
+		if err != nil {
+			return err
+		}
+		if err := validateTags(tags); err != nil {
+			return err
+		}
+		meta[taggingMetaKey] = encodeTags(tags)
+	}
 
 	if len(key) > KeySizeLimit {
 		return ResourceError(ErrKeyTooLong, key)
@@ -685,26 +729,29 @@ func (g *GoFakeS3) createObject(bucket, object string, w http.ResponseWriter, r 
 	if err != nil {
 		return err
 	}
-
-	if _, ok := meta["X-Amz-Copy-Source"]; ok {
-		return g.copyObject(bucket, object, meta, w, r)
-	}
-
-	// Parse conditional headers for PutObject
-	conditions, err := parsePutConditions(r.Header)
+	dest, err := ParseWriteConditions(r.Header)
 	if err != nil {
 		return err
 	}
-
-	contentLength := r.Header.Get("Content-Length")
-	if contentLength == "" {
-		return ErrMissingContentLength
+	if _, ok := meta["X-Amz-Copy-Source"]; ok {
+		return g.copyObject(bucket, object, meta, w, r, dest)
+	}
+	if err := validateTaggingHeader(meta); err != nil {
+		return err
 	}
 
-	size, err := strconv.ParseInt(contentLength, 10, 64)
-	if err != nil || size < 0 {
-		w.WriteHeader(http.StatusBadRequest) // XXX: no code for this, according to s3tests
-		return nil
+	var size int64
+	if !hasDecodedLength(r) {
+		contentLength := r.Header.Get("Content-Length")
+		if contentLength == "" {
+			return ErrMissingContentLength
+		}
+
+		size, err = strconv.ParseInt(contentLength, 10, 64)
+		if err != nil || size < 0 {
+			w.WriteHeader(http.StatusBadRequest) // XXX: no code for this, according to s3tests
+			return nil
+		}
 	}
 
 	if len(object) > KeySizeLimit {
@@ -722,10 +769,10 @@ func (g *GoFakeS3) createObject(bucket, object string, w http.ResponseWriter, r 
 
 	var reader io.Reader
 
-	if sha, ok := meta["X-Amz-Content-Sha256"]; ok && sha == "STREAMING-AWS4-HMAC-SHA256-PAYLOAD" {
-		reader = newChunkedReader(r.Body)
+	if sha, ok := meta["X-Amz-Content-Sha256"]; ok && isStreamingPayload(sha) {
+		reader = newChunkedReader(r.Body).verifyTrailer(meta["X-Amz-Trailer"])
 		size, err = strconv.ParseInt(meta["X-Amz-Decoded-Content-Length"], 10, 64)
-		if err != nil {
+		if err != nil || size < 0 {
 			w.WriteHeader(http.StatusBadRequest) // XXX: no code for this, according to s3tests
 			return nil
 		}
@@ -741,7 +788,12 @@ func (g *GoFakeS3) createObject(bucket, object string, w http.ResponseWriter, r 
 		return err
 	}
 
-	result, err := g.storage.PutObject(bucket, object, meta, rdr, size, conditions)
+	var result PutObjectResult
+	if b, ok := g.storage.(ConditionalWriteBackend); dest != nil && ok {
+		result, err = b.PutObjectConditional(bucket, object, meta, rdr, size, dest)
+	} else {
+		result, err = g.storage.PutObject(bucket, object, meta, rdr, size, dest.putConditions())
+	}
 	if err != nil {
 		return err
 	}
@@ -756,7 +808,7 @@ func (g *GoFakeS3) createObject(bucket, object string, w http.ResponseWriter, r 
 }
 
 // CopyObject copies an existing S3 object
-func (g *GoFakeS3) copyObject(bucket, object string, meta map[string]string, w http.ResponseWriter, r *http.Request) (err error) {
+func (g *GoFakeS3) copyObject(bucket, object string, meta map[string]string, w http.ResponseWriter, r *http.Request, dest *WriteConditions) (err error) {
 	if err := g.ensureBucketExists(bucket); err != nil {
 		return err
 	}
@@ -766,6 +818,26 @@ func (g *GoFakeS3) copyObject(bucket, object string, meta map[string]string, w h
 
 	if len(object) > KeySizeLimit {
 		return ResourceError(ErrKeyTooLong, object)
+	}
+
+	// COPY (the default) keeps the tags or the metadata of the source,
+	// REPLACE takes them from the request.
+	replaceTags, err := copyDirective(r.Header, "X-Amz-Tagging-Directive", "Unknown tagging directive")
+	if err != nil {
+		return err
+	}
+	replaceMeta, err := copyDirective(r.Header, "X-Amz-Metadata-Directive", "Unknown metadata directive")
+	if err != nil {
+		return err
+	}
+	if replaceTags {
+		if err := validateTaggingHeader(meta); err != nil {
+			return err
+		}
+	}
+	checksumHeader, err := copyChecksumHeader(r.Header)
+	if err != nil {
+		return err
 	}
 
 	// XXX No support for versionId subresource
@@ -785,7 +857,17 @@ func (g *GoFakeS3) copyObject(bucket, object string, meta map[string]string, w h
 		return ErrorMessage(ErrInvalidArgument, "X-Amz-Copy-Source must contain bucket and key separated by '/'")
 	}
 	srcBucket := parts[0]
-	srcKey := strings.SplitN(parts[1], "?", 2)[0]
+	keyParts := strings.SplitN(parts[1], "?", 2)
+	srcKey := keyParts[0]
+	if len(keyParts) == 2 {
+		srcQuery, err := url.ParseQuery(keyParts[1])
+		if err != nil {
+			return ErrorInvalidArgument("x-amz-copy-source", source, err.Error())
+		}
+		if srcQuery.Get("versionId") != "" {
+			return ErrNotImplemented
+		}
+	}
 
 	// Only decode the key if we didn't already decode the entire source,
 	// to avoid double-decoding (which corrupts "+" characters).
@@ -795,35 +877,218 @@ func (g *GoFakeS3) copyObject(bucket, object string, meta map[string]string, w h
 			return err
 		}
 	}
-	srcObj, err := g.storage.HeadObject(srcBucket, srcKey)
-	if err != nil {
-		return err
-	}
 
-	// XXX No support for delete marker
-	// "If the current version of the object is a delete marker, Amazon S3
-	// behaves as if the object was deleted."
-
-	// merge metadata, ACL is not preserved
-	for k, v := range srcObj.Metadata {
-		if _, found := meta[k]; !found && k != "X-Amz-Acl" {
-			meta[k] = v
+	// prepare looks at the source and returns the metadata of the destination.
+	// A SnapshotCopyBackend calls it with the object that it then copies.
+	prepare := func(src *Object) (map[string]string, error) {
+		// "If the current version of the object is a delete marker, Amazon S3
+		// behaves as if the object was deleted."
+		if src.IsDeleteMarker {
+			return nil, KeyNotFound(srcKey)
 		}
+		if err := checkCopySource(r.Header, src); err != nil {
+			return nil, err
+		}
+		return copyMetadata(meta, src.Metadata, replaceTags, replaceMeta, checksumHeader != ""), nil
 	}
 
-	result, err := g.storage.CopyObject(srcBucket, srcKey, bucket, object, meta)
+	var result CopyObjectResult
+	var srcVersionID, dstVersionID VersionID
+	if b, ok := directSnapshotCopyBackend(g.storage); ok {
+		result, srcVersionID, dstVersionID, err = b.CopyObjectSnapshot(CopyRequest{
+			SrcBucket:      srcBucket,
+			SrcKey:         srcKey,
+			DstBucket:      bucket,
+			DstKey:         object,
+			Prepare:        prepare,
+			Dest:           dest,
+			ChecksumHeader: checksumHeader,
+		})
+	} else {
+		if checksumHeader != "" {
+			return ErrNotImplemented
+		}
+		result, srcVersionID, err = g.copyObjectNative(srcBucket, srcKey, bucket, object, prepare, dest)
+	}
 	if err != nil {
 		return err
 	}
 
-	if srcObj.VersionID != "" {
-		w.Header().Set("x-amz-copy-source-version-id", string(srcObj.VersionID))
+	if srcVersionID != "" {
+		w.Header().Set("x-amz-copy-source-version-id", string(srcVersionID))
 	}
-	if srcObj.VersionID != "" {
-		w.Header().Set("x-amz-version-id", string(srcObj.VersionID))
+	if dstVersionID != "" {
+		w.Header().Set("x-amz-version-id", string(dstVersionID))
 	}
 
 	return g.xmlEncoder(w).Encode(result)
+}
+
+// directSnapshotCopyBackend returns storage as a SnapshotCopyBackend unless
+// CopyObjectSnapshot was promoted from an embedded concrete backend AND the
+// outer wrapper explicitly overrode CopyObject or CopyObjectConditional
+// without declaring its own CopyObjectSnapshot.
+func directSnapshotCopyBackend(storage Backend) (SnapshotCopyBackend, bool) {
+	b, ok := storage.(SnapshotCopyBackend)
+	if !ok {
+		return nil, false
+	}
+	rt := reflect.TypeOf(storage)
+	if isPromotedMethod(rt, "CopyObjectSnapshot") &&
+		(!isPromotedMethod(rt, "CopyObject") || hasDeclaredMethod(rt, "CopyObjectConditional")) {
+		return nil, false
+	}
+	return b, true
+}
+
+func isPromotedMethod(t reflect.Type, name string) bool {
+	m, ok := t.MethodByName(name)
+	if !ok {
+		return false
+	}
+	fn := runtime.FuncForPC(m.Func.Pointer())
+	if fn == nil {
+		return false
+	}
+	file, _ := fn.FileLine(fn.Entry())
+	return file == "<autogenerated>"
+}
+
+func hasDeclaredMethod(t reflect.Type, name string) bool {
+	if _, ok := t.MethodByName(name); !ok {
+		return false
+	}
+	return !isPromotedMethod(t, name)
+}
+
+// copyObjectNative copies with the CopyObject of the backend, or with its
+// CopyObjectConditional if the request has conditions on the destination that
+// the backend can check itself. This is the way for a backend that is not a
+// SnapshotCopyBackend: it may copy in its own storage without the contents
+// passing through here.
+//
+// The source is looked at first and read by the backend afterwards, so the
+// two are not necessarily the same object. For that reason no checksum is
+// computed for an x-amz-checksum-algorithm header: the contents it would
+// cover are not known here. The checksums of the source are dropped then.
+func (g *GoFakeS3) copyObjectNative(
+	srcBucket, srcKey, bucket, object string,
+	prepare func(src *Object) (map[string]string, error),
+	dest *WriteConditions,
+) (result CopyObjectResult, srcVersionID VersionID, err error) {
+	srcObj, err := g.storage.HeadObject(srcBucket, srcKey)
+	if err != nil {
+		return result, "", err
+	}
+	if srcObj == nil {
+		g.log.Print(LogErr, "unexpected nil object for key", srcBucket, srcKey)
+		return result, "", ErrInternal
+	}
+	if srcObj.Contents != nil {
+		srcObj.Contents.Close()
+	}
+
+	meta, err := prepare(srcObj)
+	if err != nil {
+		return result, "", err
+	}
+
+	if b, ok := g.storage.(ConditionalWriteBackend); dest != nil && ok {
+		result, err = b.CopyObjectConditional(srcBucket, srcKey, bucket, object, meta, dest)
+	} else {
+		if dest != nil {
+			if err := g.checkDestination(bucket, object, dest); err != nil {
+				return result, "", err
+			}
+		}
+		result, err = g.storage.CopyObject(srcBucket, srcKey, bucket, object, meta)
+	}
+	return result, srcObj.VersionID, err
+}
+
+// copyMetadata returns the metadata of the destination of a copy, from the
+// metadata of the request and of the source.
+func copyMetadata(request, source map[string]string, replaceTags, replaceMeta, replaceChecksum bool) map[string]string {
+	meta := make(map[string]string, len(request)+len(source)+1)
+	for k, v := range request {
+		// The headers that describe the copy are not metadata of the
+		// destination. A checksum the copy is to compute replaces any other.
+		if isCopyHeader(k) || replaceChecksum && isChecksumKey(k) {
+			continue
+		}
+		meta[k] = v
+	}
+
+	// The tags are set in either case, if only to an empty value: a backend
+	// that merges the previous metadata into a PUT would otherwise keep the
+	// tags of the object that the copy replaces.
+	if !replaceTags {
+		meta[taggingMetaKey] = taggingValue(source)
+	} else if _, ok := meta[taggingMetaKey]; !ok {
+		meta[taggingMetaKey] = ""
+	}
+
+	for k, v := range source {
+		// ACL is not preserved
+		if _, found := meta[k]; found || k == "X-Amz-Acl" || strings.EqualFold(k, taggingMetaKey) || isCopyHeader(k) {
+			continue
+		}
+		if isChecksumKey(k) {
+			// The checksums are those of the contents, which the copy keeps,
+			// whatever happens to the rest of the metadata.
+			if !replaceChecksum {
+				meta[k] = v
+			}
+		} else if !replaceMeta {
+			meta[k] = v
+		}
+	}
+	return meta
+}
+
+// isChecksumKey reports whether a metadata key holds a checksum of the
+// contents of an object, or describes one.
+func isChecksumKey(key string) bool {
+	return strings.HasPrefix(key, "X-Amz-Checksum-") || key == "X-Amz-Sdk-Checksum-Algorithm"
+}
+
+// copyChecksumHeader reads x-amz-checksum-algorithm from a CopyObject request.
+// It returns the metadata key of the checksum that the copy is to store, such
+// as "X-Amz-Checksum-Sha256", or nothing if the request does not ask for one.
+func copyChecksumHeader(h http.Header) (string, error) {
+	algorithm := h.Get("X-Amz-Checksum-Algorithm")
+	if algorithm == "" {
+		return "", nil
+	}
+	header := textproto.CanonicalMIMEHeaderKey("x-amz-checksum-" + strings.ToLower(algorithm))
+	if NewChecksumHash(header) == nil {
+		return "", ErrorInvalidArgument("x-amz-checksum-algorithm", algorithm, "Unknown checksum algorithm")
+	}
+	return header, nil
+}
+
+// copyDirective reads x-amz-tagging-directive or x-amz-metadata-directive from
+// a CopyObject request and reports whether it is REPLACE. COPY is the default.
+func copyDirective(h http.Header, name, unknown string) (replace bool, err error) {
+	value := h.Get(name)
+	switch {
+	case value == "" || strings.EqualFold(value, "COPY"):
+		return false, nil
+	case strings.EqualFold(value, "REPLACE"):
+		return true, nil
+	default:
+		return false, ErrorInvalidArgument(strings.ToLower(name), value, unknown)
+	}
+}
+
+// isCopyHeader reports whether a metadata key is one of the CopyObject request
+// headers that name the source, its preconditions, the directives or the
+// checksum to compute.
+func isCopyHeader(key string) bool {
+	return strings.HasPrefix(key, "X-Amz-Copy-Source") ||
+		key == "X-Amz-Tagging-Directive" ||
+		key == "X-Amz-Metadata-Directive" ||
+		key == "X-Amz-Checksum-Algorithm"
 }
 
 func (g *GoFakeS3) deleteObject(bucket, object string, w http.ResponseWriter, r *http.Request) error {
@@ -853,6 +1118,10 @@ func (g *GoFakeS3) deleteObject(bucket, object string, w http.ResponseWriter, r 
 
 func (g *GoFakeS3) deleteObjectVersion(bucket, object string, version VersionID, w http.ResponseWriter, r *http.Request) error {
 	if g.versioned == nil {
+		if version == nullVersionID {
+			// The object is its own null version.
+			return g.deleteObject(bucket, object, w, r)
+		}
 		return ErrNotImplemented
 	}
 
@@ -929,6 +1198,9 @@ func (g *GoFakeS3) initiateMultipartUpload(bucket, object string, w http.Respons
 	if err != nil {
 		return err
 	}
+	if err := validateTaggingHeader(meta); err != nil {
+		return err
+	}
 	if err := g.ensureBucketExists(bucket); err != nil {
 		return err
 	}
@@ -960,13 +1232,26 @@ func (g *GoFakeS3) putMultipartUploadPart(bucket, object string, uploadID Upload
 		return ErrInvalidPart
 	}
 
-	size, err := strconv.ParseInt(r.Header.Get("Content-Length"), 10, 64)
-	if err != nil || size <= 0 {
-		return ErrMissingContentLength
+	if !hasDecodedLength(r) {
+		size, err := strconv.ParseInt(r.Header.Get("Content-Length"), 10, 64)
+		if err != nil || size <= 0 {
+			return ErrMissingContentLength
+		}
 	}
 
 	defer r.Body.Close()
 	var rdr io.Reader = r.Body
+	uploadSize := r.ContentLength
+
+	if isStreamingPayload(r.Header.Get("X-Amz-Content-Sha256")) {
+		rdr = newChunkedReader(r.Body).verifyTrailer(r.Header.Get("X-Amz-Trailer"))
+		decoded, err := strconv.ParseInt(r.Header.Get("X-Amz-Decoded-Content-Length"), 10, 64)
+		if err != nil || decoded < 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return nil
+		}
+		uploadSize = decoded
+	}
 
 	if g.integrityCheck {
 		md5Base64 := r.Header.Get("Content-MD5")
@@ -983,13 +1268,22 @@ func (g *GoFakeS3) putMultipartUploadPart(bucket, object string, uploadID Upload
 		}
 	}
 
-	etag, err := g.uploader.UploadPart(bucket, object, uploadID, int(partNumber), r.ContentLength, rdr)
+	etag, err := g.uploader.UploadPart(bucket, object, uploadID, int(partNumber), uploadSize, rdr)
 	if err != nil {
 		return err
 	}
 
 	w.Header().Add("ETag", etag)
 	return nil
+}
+
+// Reports whether r is a streaming (aws-chunked) upload that
+// announces its payload size in X-Amz-Decoded-Content-Length. Such requests
+// may legitimately omit Content-Length, e.g. when sent with
+// Transfer-Encoding: chunked over TLS.
+func hasDecodedLength(r *http.Request) bool {
+	return isStreamingPayload(r.Header.Get("X-Amz-Content-Sha256")) &&
+		r.Header.Get("X-Amz-Decoded-Content-Length") != ""
 }
 
 func (g *GoFakeS3) abortMultipartUpload(bucket, object string, uploadID UploadID, w http.ResponseWriter, r *http.Request) error {
@@ -1009,7 +1303,22 @@ func (g *GoFakeS3) completeMultipartUpload(bucket, object string, uploadID Uploa
 		return err
 	}
 
-	versionID, etag, err := g.uploader.CompleteMultipartUpload(bucket, object, uploadID, &in)
+	dest, err := ParseWriteConditions(r.Header)
+	if err != nil {
+		return err
+	}
+	var versionID VersionID
+	var etag string
+	if b, ok := g.uploader.(ConditionalMultipartBackend); dest != nil && ok {
+		versionID, etag, err = b.CompleteMultipartUploadConditional(bucket, object, uploadID, &in, dest)
+	} else {
+		if dest != nil {
+			if err := g.checkDestination(bucket, object, dest); err != nil {
+				return err
+			}
+		}
+		versionID, etag, err = g.uploader.CompleteMultipartUpload(bucket, object, uploadID, &in)
+	}
 	if err != nil {
 		return err
 	}
@@ -1158,7 +1467,7 @@ func (g *GoFakeS3) xmlEncoder(w http.ResponseWriter) *xml.Encoder {
 }
 
 func (g *GoFakeS3) xmlDecodeBody(rdr io.ReadCloser, into interface{}) error {
-	body, err := ioutil.ReadAll(rdr)
+	body, err := io.ReadAll(rdr)
 	defer rdr.Close()
 	if err != nil {
 		return err
@@ -1178,22 +1487,68 @@ func formatHeaderTime(t time.Time) string {
 	return tc.Format("Mon, 02 Jan 2006 15:04:05") + " GMT"
 }
 
+// metadataSize returns the size of the metadata that counts towards the
+// metadata size limit. Tags have limits of their own, see validateTags, and a
+// full tag set alone is larger than the default limit.
 func metadataSize(meta map[string]string) int {
 	total := 0
 	for k, v := range meta {
+		if strings.EqualFold(k, taggingMetaKey) {
+			continue
+		}
 		total += len(k) + len(v)
 	}
 	return total
+}
+
+// writeMetadataHeaders writes the stored metadata to the response. User metadata goes
+// out with lowercase names, as S3 sends them: clients such as boto3 build the
+// Metadata keys from the header names.
+func writeMetadataHeaders(h http.Header, meta map[string]string) {
+	for mk, mv := range meta {
+		if strings.EqualFold(mk, taggingMetaKey) || strings.EqualFold(mk, "X-Amz-Tagging-Count") {
+			continue
+		}
+		if strings.HasPrefix(mk, "X-Amz-Meta-") {
+			h[strings.ToLower(mk)] = []string{mv}
+		} else {
+			h.Set(mk, mv)
+		}
+	}
+
+	// S3 returns only the number of tags; GetObjectTagging returns the tags.
+	// They are counted once, as GetObjectTagging reads them: metadata may hold
+	// the key in more than one spelling.
+	if tags, _ := decodeTags(taggingValue(meta)); len(tags) > 0 {
+		h.Set("x-amz-tagging-count", strconv.Itoa(len(tags)))
+	}
 }
 
 func metadataHeaders(headers map[string][]string, at time.Time, sizeLimit int) (map[string]string, error) {
 	meta := make(map[string]string)
 	for hk, hv := range headers {
 		if strings.HasPrefix(hk, "X-Amz-") ||
-			hk == "Content-Type" ||
+			hk == "Cache-Control" ||
 			hk == "Content-Disposition" ||
-			hk == "Content-Encoding" {
+			hk == "Content-Encoding" ||
+			hk == "Content-Language" ||
+			hk == "Content-Type" ||
+			hk == "Expires" {
 			meta[hk] = hv[0]
+		}
+	}
+	// aws-chunked is a transport encoding, not part of the stored object so strip it.
+	if ce, ok := meta["Content-Encoding"]; ok {
+		var encodings []string
+		for _, e := range strings.Split(ce, ",") {
+			if e = strings.TrimSpace(e); e != "" && !strings.EqualFold(e, "aws-chunked") {
+				encodings = append(encodings, e)
+			}
+		}
+		if len(encodings) == 0 {
+			delete(meta, "Content-Encoding")
+		} else {
+			meta["Content-Encoding"] = strings.Join(encodings, ",")
 		}
 	}
 	meta["Last-Modified"] = formatHeaderTime(at)
@@ -1251,28 +1606,4 @@ func listBucketVersionsPageFromQuery(query url.Values) (page ListBucketVersionsP
 	_, page.HasVersionIDMarker = query["version-id-marker"]
 
 	return page, nil
-}
-
-// parsePutConditions extracts conditional headers from HTTP request headers
-// and returns a PutConditions struct, or nil if no conditional headers are present.
-func parsePutConditions(headers http.Header) (*PutConditions, error) {
-	var conditions *PutConditions
-
-	// Check If-Match header
-	if ifMatch := headers.Get("If-Match"); ifMatch != "" {
-		if conditions == nil {
-			conditions = &PutConditions{}
-		}
-		conditions.IfMatch = &ifMatch
-	}
-
-	// Check If-None-Match header
-	if ifNoneMatch := headers.Get("If-None-Match"); ifNoneMatch != "" {
-		if conditions == nil {
-			conditions = &PutConditions{}
-		}
-		conditions.IfNoneMatch = &ifNoneMatch
-	}
-
-	return conditions, nil
 }
