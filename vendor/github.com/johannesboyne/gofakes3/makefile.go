@@ -1,5 +1,4 @@
 //go:build tools
-// +build tools
 
 // Run this script like so:
 //
@@ -13,7 +12,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"log"
 	"os"
 	"os/exec"
@@ -50,28 +48,16 @@ func run() error {
 	default:
 		return fmt.Errorf("unknown command %v: expected %s", command, commandNames)
 	}
-
-	return nil
 }
 
 func runBuildDocker() error {
 	cmd := command(
-		"go", "build", "-a",
-		"-installsuffix", "cgo",
-		"-o", "./build/main",
-		"./cmd/gofakes3",
+		"docker", "buildx", "build",
+		"--platform", "linux/amd64,linux/arm64",
+		"-t", "johannesboyne/gofakes3",
+		".",
 	)
-	cmd.Env = append(cmd.Env, "GO111MODULE=on", "CGO_ENABLED=0", "GOOS=linux")
-	if err := cmd.Run(); err != nil {
-		return err
-	}
-
-	cmd = command("docker", "build", "-t", "johannesboyne/gofakes3", ".")
-	if err := cmd.Run(); err != nil {
-		return err
-	}
-
-	return nil
+	return cmd.Run()
 }
 
 func runRelease(args []string) error {
@@ -131,7 +117,7 @@ func runCover(args []string) error {
 	var files []string
 
 	for _, pkg := range pkgs {
-		covFile, err := ioutil.TempFile("", "")
+		covFile, err := os.CreateTemp("", "")
 		if err != nil {
 			return err
 		}
