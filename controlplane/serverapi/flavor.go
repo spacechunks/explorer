@@ -49,14 +49,7 @@ type apiFlavor struct {
 }
 
 func (f apiFlavor) toFlavor() Flavor {
-	return Flavor{
-		ID:          f.ID,
-		Name:        f.Name,
-		Description: f.Description,
-		Memory:      f.Memory,
-		CPU:         f.CPU,
-		Arch:        f.Arch,
-	}
+	return Flavor(f)
 }
 
 type listFlavorsResponse struct {

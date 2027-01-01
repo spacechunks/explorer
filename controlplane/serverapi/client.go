@@ -44,7 +44,13 @@ type Client interface {
 	GetFlavor(ctx context.Context, id string) (Flavor, error)
 
 	ListMinigameServers(ctx context.Context) ([]MinigameServer, error)
-	CreateMinigameServer(ctx context.Context, name string, flavorID string, imageID string, labels map[string]string) (string, error)
+	CreateMinigameServer(
+		ctx context.Context,
+		name string,
+		flavorID string,
+		imageID string,
+		labels map[string]string,
+	) (string, error)
 	GetMinigameServer(ctx context.Context, id string) (MinigameServer, error)
 	DeleteMinigameServer(ctx context.Context, id string) error
 
@@ -93,7 +99,14 @@ func (c *httpClient) do(ctx context.Context, method string, path string, body an
 	return c.doRaw(ctx, method, path, "application/json", reqBody, out)
 }
 
-func (c *httpClient) doRaw(ctx context.Context, method string, path string, contentType string, body io.Reader, out any) (int, error) {
+func (c *httpClient) doRaw(
+	ctx context.Context,
+	method string,
+	path string,
+	contentType string,
+	body io.Reader,
+	out any,
+) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
 	if err != nil {
 		return 0, fmt.Errorf("new request: %w", err)

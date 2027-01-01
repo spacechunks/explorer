@@ -53,14 +53,7 @@ type apiImage struct {
 }
 
 func (i apiImage) toImage() Image {
-	return Image{
-		ID:        i.ID,
-		Name:      i.Name,
-		Labels:    i.Labels,
-		State:     i.State,
-		CreatedAt: i.CreatedAt,
-		UpdatedAt: i.UpdatedAt,
-	}
+	return Image(i)
 }
 
 type listImagesResponse struct {
