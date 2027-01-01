@@ -114,6 +114,11 @@ func (db *DB) ListInstances(ctx context.Context, pageSize int, afterID *string) 
 			// the data will stay the same.
 			row := v[0]
 
+			var imageID string
+			if row.FlavorVersion.ImageID != nil {
+				imageID = *row.FlavorVersion.ImageID
+			}
+
 			// instance port is intentionally left out, because it will not be
 			// known beforehand atm, thus it will always be nil when creating.
 			i := resource.Instance{
@@ -151,6 +156,7 @@ func (db *DB) ListInstances(ctx context.Context, pageSize int, afterID *string) 
 					CreatedAt:     row.FlavorVersion.CreatedAt.UTC(),
 					MinPlayers:    uint32(row.FlavorVersion.MinPlayers),
 					MaxPlayers:    uint32(row.FlavorVersion.MaxPlayers),
+					ImageID:       imageID,
 				},
 				Owner: resource.User{
 					ID:        row.User.ID,
@@ -347,6 +353,11 @@ func (db *DB) getInstanceByID(ctx context.Context, q *query.Queries, id string) 
 	// the data will stay the same.
 	row := rows[0]
 
+	var imageID string
+	if row.FlavorVersion.ImageID != nil {
+		imageID = *row.FlavorVersion.ImageID
+	}
+
 	// instance port is intentionally left out, because it will not be
 	// known beforehand atm, thus it will always be nil when creating.
 	ret := resource.Instance{
@@ -376,6 +387,7 @@ func (db *DB) getInstanceByID(ctx context.Context, q *query.Queries, id string) 
 			CreatedAt:        row.FlavorVersion.CreatedAt.UTC(),
 			MinPlayers:       uint32(row.FlavorVersion.MinPlayers),
 			MaxPlayers:       uint32(row.FlavorVersion.MaxPlayers),
+			ImageID:          imageID,
 		},
 		Owner: resource.User{
 			ID:        row.User.ID,

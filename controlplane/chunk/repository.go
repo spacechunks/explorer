@@ -62,6 +62,7 @@ type Repository interface {
 	FlavorByID(ctx context.Context, id string) (resource.Flavor, error)
 	ChunkByFlavorID(ctx context.Context, flavorID string) (resource.Chunk, error)
 	AddFlavorVersionFileHashes(ctx context.Context, flavorVersionID string, hashes []file.Hash) error
+	UpdateFlavorVersionImageID(ctx context.Context, flavorVersionID string, imageID string) error
 }
 
 type ArchiveRepository interface {

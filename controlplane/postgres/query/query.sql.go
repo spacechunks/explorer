@@ -482,7 +482,7 @@ func (q *Queries) FlavorNameExists(ctx context.Context, arg FlavorNameExistsPara
 }
 
 const flavorVersionByID = `-- name: FlavorVersionByID :many
-SELECT id, flavor_id, hash, build_status, version, files_uploaded, prev_version_id, v.created_at, presigned_url_expiry_date, presigned_url, minecraft_version, min_players, max_players, flavor_version_id, file_hash, file_path, f.created_at FROM flavor_versions v
+SELECT id, flavor_id, hash, build_status, version, files_uploaded, prev_version_id, v.created_at, presigned_url_expiry_date, presigned_url, minecraft_version, min_players, max_players, image_id, flavor_version_id, file_hash, file_path, f.created_at FROM flavor_versions v
     JOIN flavor_version_files f ON f.flavor_version_id = v.id
 WHERE id = $1
 `
@@ -501,6 +501,7 @@ type FlavorVersionByIDRow struct {
 	MinecraftVersion       string
 	MinPlayers             int32
 	MaxPlayers             int32
+	ImageID                *string
 	FlavorVersionID        string
 	FileHash               string
 	FilePath               string
@@ -530,6 +531,7 @@ func (q *Queries) FlavorVersionByID(ctx context.Context, id string) ([]FlavorVer
 			&i.MinecraftVersion,
 			&i.MinPlayers,
 			&i.MaxPlayers,
+			&i.ImageID,
 			&i.FlavorVersionID,
 			&i.FileHash,
 			&i.FilePath,
@@ -608,7 +610,7 @@ const getChunkByFlavorID = `-- name: GetChunkByFlavorID :many
 SELECT
     c.id, c.name, c.description, c.tags, c.created_at, c.updated_at, c.owner_id, c.thumbnail_hash, c.thumbnail_updated_at, c.deleted_at,
     fs.id, fs.chunk_id, fs.name, fs.created_at, fs.updated_at, fs.deleted_at,
-    v.id, v.flavor_id, v.hash, v.build_status, v.version, v.files_uploaded, v.prev_version_id, v.created_at, v.presigned_url_expiry_date, v.presigned_url, v.minecraft_version, v.min_players, v.max_players,
+    v.id, v.flavor_id, v.hash, v.build_status, v.version, v.files_uploaded, v.prev_version_id, v.created_at, v.presigned_url_expiry_date, v.presigned_url, v.minecraft_version, v.min_players, v.max_players, v.image_id,
     vf.flavor_version_id, vf.file_hash, vf.file_path, vf.created_at,
     u.id, u.nickname, u.created_at, u.updated_at, u.idp_id
 FROM flavors f
@@ -667,6 +669,7 @@ func (q *Queries) GetChunkByFlavorID(ctx context.Context, id string) ([]GetChunk
 			&i.FlavorVersion.MinecraftVersion,
 			&i.FlavorVersion.MinPlayers,
 			&i.FlavorVersion.MaxPlayers,
+			&i.FlavorVersion.ImageID,
 			&i.FlavorVersionFile.FlavorVersionID,
 			&i.FlavorVersionFile.FileHash,
 			&i.FlavorVersionFile.FilePath,
@@ -688,7 +691,7 @@ func (q *Queries) GetChunkByFlavorID(ctx context.Context, id string) ([]GetChunk
 }
 
 const getChunkByID = `-- name: GetChunkByID :many
-SELECT c.id, c.name, description, tags, c.created_at, c.updated_at, owner_id, thumbnail_hash, thumbnail_updated_at, c.deleted_at, f.id, chunk_id, f.name, f.created_at, f.updated_at, f.deleted_at, v.id, flavor_id, hash, build_status, version, files_uploaded, prev_version_id, v.created_at, presigned_url_expiry_date, presigned_url, minecraft_version, min_players, max_players, flavor_version_id, file_hash, file_path, vf.created_at, u.id, nickname, u.created_at, u.updated_at, idp_id FROM chunks c
+SELECT c.id, c.name, description, tags, c.created_at, c.updated_at, owner_id, thumbnail_hash, thumbnail_updated_at, c.deleted_at, f.id, chunk_id, f.name, f.created_at, f.updated_at, f.deleted_at, v.id, flavor_id, hash, build_status, version, files_uploaded, prev_version_id, v.created_at, presigned_url_expiry_date, presigned_url, minecraft_version, min_players, max_players, image_id, flavor_version_id, file_hash, file_path, vf.created_at, u.id, nickname, u.created_at, u.updated_at, idp_id FROM chunks c
     LEFT JOIN flavors f ON f.chunk_id = c.id
     LEFT JOIN flavor_versions v ON v.flavor_id = f.id
     LEFT JOIN flavor_version_files vf ON vf.flavor_version_id = v.id
@@ -726,6 +729,7 @@ type GetChunkByIDRow struct {
 	MinecraftVersion       pgtype.Text
 	MinPlayers             pgtype.Int4
 	MaxPlayers             pgtype.Int4
+	ImageID                *string
 	FlavorVersionID        *string
 	FileHash               pgtype.Text
 	FilePath               pgtype.Text
@@ -777,6 +781,7 @@ func (q *Queries) GetChunkByID(ctx context.Context, id string) ([]GetChunkByIDRo
 			&i.MinecraftVersion,
 			&i.MinPlayers,
 			&i.MaxPlayers,
+			&i.ImageID,
 			&i.FlavorVersionID,
 			&i.FileHash,
 			&i.FilePath,
@@ -798,7 +803,7 @@ func (q *Queries) GetChunkByID(ctx context.Context, id string) ([]GetChunkByIDRo
 }
 
 const getFlavorByID = `-- name: GetFlavorByID :many
-SELECT f.id, chunk_id, name, f.created_at, updated_at, deleted_at, fv.id, flavor_id, hash, build_status, version, files_uploaded, prev_version_id, fv.created_at, presigned_url_expiry_date, presigned_url, minecraft_version, min_players, max_players FROM flavors f
+SELECT f.id, chunk_id, name, f.created_at, updated_at, deleted_at, fv.id, flavor_id, hash, build_status, version, files_uploaded, prev_version_id, fv.created_at, presigned_url_expiry_date, presigned_url, minecraft_version, min_players, max_players, image_id FROM flavors f
     LEFT JOIN flavor_versions fv ON fv.flavor_id = $1
 WHERE f.id = $1
 `
@@ -823,6 +828,7 @@ type GetFlavorByIDRow struct {
 	MinecraftVersion       pgtype.Text
 	MinPlayers             pgtype.Int4
 	MaxPlayers             pgtype.Int4
+	ImageID                *string
 }
 
 func (q *Queries) GetFlavorByID(ctx context.Context, flavorID string) ([]GetFlavorByIDRow, error) {
@@ -854,6 +860,7 @@ func (q *Queries) GetFlavorByID(ctx context.Context, flavorID string) ([]GetFlav
 			&i.MinecraftVersion,
 			&i.MinPlayers,
 			&i.MaxPlayers,
+			&i.ImageID,
 		); err != nil {
 			return nil, err
 		}
@@ -867,7 +874,7 @@ func (q *Queries) GetFlavorByID(ctx context.Context, flavorID string) ([]GetFlav
 
 const getInstance = `-- name: GetInstance :many
 SELECT
-    v.id, v.flavor_id, v.hash, v.build_status, v.version, v.files_uploaded, v.prev_version_id, v.created_at, v.presigned_url_expiry_date, v.presigned_url, v.minecraft_version, v.min_players, v.max_players,
+    v.id, v.flavor_id, v.hash, v.build_status, v.version, v.files_uploaded, v.prev_version_id, v.created_at, v.presigned_url_expiry_date, v.presigned_url, v.minecraft_version, v.min_players, v.max_players, v.image_id,
     c.id, c.name, c.description, c.tags, c.created_at, c.updated_at, c.owner_id, c.thumbnail_hash, c.thumbnail_updated_at, c.deleted_at,
     f.id, f.chunk_id, f.name, f.created_at, f.updated_at, f.deleted_at,
     u.id, u.nickname, u.created_at, u.updated_at, u.idp_id,
@@ -911,6 +918,7 @@ func (q *Queries) GetInstance(ctx context.Context, id string) ([]GetInstanceRow,
 			&i.FlavorVersion.MinecraftVersion,
 			&i.FlavorVersion.MinPlayers,
 			&i.FlavorVersion.MaxPlayers,
+			&i.FlavorVersion.ImageID,
 			&i.Chunk.ID,
 			&i.Chunk.Name,
 			&i.Chunk.Description,
@@ -954,18 +962,23 @@ func (q *Queries) GetInstance(ctx context.Context, id string) ([]GetInstanceRow,
 }
 
 const getMinecraftVersionByVersionName = `-- name: GetMinecraftVersionByVersionName :one
-SELECT version, created_at, image_url FROM minecraft_versions WHERE version = $1
+SELECT version, created_at, image_url, server_flavor_id FROM minecraft_versions WHERE version = $1
 `
 
 func (q *Queries) GetMinecraftVersionByVersionName(ctx context.Context, version string) (MinecraftVersion, error) {
 	row := q.db.QueryRow(ctx, getMinecraftVersionByVersionName, version)
 	var i MinecraftVersion
-	err := row.Scan(&i.Version, &i.CreatedAt, &i.ImageUrl)
+	err := row.Scan(
+		&i.Version,
+		&i.CreatedAt,
+		&i.ImageUrl,
+		&i.ServerFlavorID,
+	)
 	return i, err
 }
 
 const latestFlavorVersionByFlavorID = `-- name: LatestFlavorVersionByFlavorID :one
-SELECT id, flavor_id, hash, build_status, version, files_uploaded, prev_version_id, created_at, presigned_url_expiry_date, presigned_url, minecraft_version, min_players, max_players FROM flavor_versions WHERE flavor_id = $1
+SELECT id, flavor_id, hash, build_status, version, files_uploaded, prev_version_id, created_at, presigned_url_expiry_date, presigned_url, minecraft_version, min_players, max_players, image_id FROM flavor_versions WHERE flavor_id = $1
 ORDER BY created_at DESC LIMIT 1
 `
 
@@ -986,12 +999,13 @@ func (q *Queries) LatestFlavorVersionByFlavorID(ctx context.Context, flavorID st
 		&i.MinecraftVersion,
 		&i.MinPlayers,
 		&i.MaxPlayers,
+		&i.ImageID,
 	)
 	return i, err
 }
 
 const listChunks = `-- name: ListChunks :many
-SELECT c.id, c.name, description, tags, c.created_at, c.updated_at, owner_id, thumbnail_hash, thumbnail_updated_at, c.deleted_at, f.id, chunk_id, f.name, f.created_at, f.updated_at, f.deleted_at, v.id, flavor_id, hash, build_status, version, files_uploaded, prev_version_id, v.created_at, presigned_url_expiry_date, presigned_url, minecraft_version, min_players, max_players, flavor_version_id, file_hash, file_path, vf.created_at, u.id, nickname, u.created_at, u.updated_at, idp_id FROM chunks c
+SELECT c.id, c.name, description, tags, c.created_at, c.updated_at, owner_id, thumbnail_hash, thumbnail_updated_at, c.deleted_at, f.id, chunk_id, f.name, f.created_at, f.updated_at, f.deleted_at, v.id, flavor_id, hash, build_status, version, files_uploaded, prev_version_id, v.created_at, presigned_url_expiry_date, presigned_url, minecraft_version, min_players, max_players, image_id, flavor_version_id, file_hash, file_path, vf.created_at, u.id, nickname, u.created_at, u.updated_at, idp_id FROM chunks c
     LEFT JOIN flavors f ON f.chunk_id = c.id AND f.deleted_at IS NULL
     LEFT JOIN flavor_versions v ON v.flavor_id = f.id
     LEFT JOIN flavor_version_files vf ON vf.flavor_version_id = v.id
@@ -1028,6 +1042,7 @@ type ListChunksRow struct {
 	MinecraftVersion       pgtype.Text
 	MinPlayers             pgtype.Int4
 	MaxPlayers             pgtype.Int4
+	ImageID                *string
 	FlavorVersionID        *string
 	FileHash               pgtype.Text
 	FilePath               pgtype.Text
@@ -1078,6 +1093,7 @@ func (q *Queries) ListChunks(ctx context.Context) ([]ListChunksRow, error) {
 			&i.MinecraftVersion,
 			&i.MinPlayers,
 			&i.MaxPlayers,
+			&i.ImageID,
 			&i.FlavorVersionID,
 			&i.FileHash,
 			&i.FilePath,
@@ -1106,7 +1122,7 @@ WITH paged_chunks AS (
     ORDER BY id
     LIMIT $2
 )
-SELECT c.id, c.name, c.description, c.tags, c.created_at, c.updated_at, c.owner_id, c.thumbnail_hash, c.thumbnail_updated_at, c.deleted_at, f.id, f.chunk_id, f.name, f.created_at, f.updated_at, f.deleted_at, v.id, v.flavor_id, v.hash, v.build_status, v.version, v.files_uploaded, v.prev_version_id, v.created_at, v.presigned_url_expiry_date, v.presigned_url, v.minecraft_version, v.min_players, v.max_players, vf.flavor_version_id, vf.file_hash, vf.file_path, vf.created_at, u.id, u.nickname, u.created_at, u.updated_at, u.idp_id FROM chunks c
+SELECT c.id, c.name, c.description, c.tags, c.created_at, c.updated_at, c.owner_id, c.thumbnail_hash, c.thumbnail_updated_at, c.deleted_at, f.id, f.chunk_id, f.name, f.created_at, f.updated_at, f.deleted_at, v.id, v.flavor_id, v.hash, v.build_status, v.version, v.files_uploaded, v.prev_version_id, v.created_at, v.presigned_url_expiry_date, v.presigned_url, v.minecraft_version, v.min_players, v.max_players, v.image_id, vf.flavor_version_id, vf.file_hash, vf.file_path, vf.created_at, u.id, u.nickname, u.created_at, u.updated_at, u.idp_id FROM chunks c
     JOIN paged_chunks pc ON pc.id = c.id
     LEFT JOIN flavors f ON f.chunk_id = c.id AND f.deleted_at IS NULL
     LEFT JOIN flavor_versions v ON v.flavor_id = f.id
@@ -1150,6 +1166,7 @@ type ListChunksWithPaginationIgnoreDeletedRow struct {
 	MinecraftVersion       pgtype.Text
 	MinPlayers             pgtype.Int4
 	MaxPlayers             pgtype.Int4
+	ImageID                *string
 	FlavorVersionID        *string
 	FileHash               pgtype.Text
 	FilePath               pgtype.Text
@@ -1200,6 +1217,7 @@ func (q *Queries) ListChunksWithPaginationIgnoreDeleted(ctx context.Context, arg
 			&i.MinecraftVersion,
 			&i.MinPlayers,
 			&i.MaxPlayers,
+			&i.ImageID,
 			&i.FlavorVersionID,
 			&i.FileHash,
 			&i.FilePath,
@@ -1228,7 +1246,7 @@ WITH paged_instances AS (
     LIMIT $2
 )
 SELECT
-    v.id, v.flavor_id, v.hash, v.build_status, v.version, v.files_uploaded, v.prev_version_id, v.created_at, v.presigned_url_expiry_date, v.presigned_url, v.minecraft_version, v.min_players, v.max_players,
+    v.id, v.flavor_id, v.hash, v.build_status, v.version, v.files_uploaded, v.prev_version_id, v.created_at, v.presigned_url_expiry_date, v.presigned_url, v.minecraft_version, v.min_players, v.max_players, v.image_id,
     c.id, c.name, c.description, c.tags, c.created_at, c.updated_at, c.owner_id, c.thumbnail_hash, c.thumbnail_updated_at, c.deleted_at,
     f.id, f.chunk_id, f.name, f.created_at, f.updated_at, f.deleted_at,
     u.id, u.nickname, u.created_at, u.updated_at, u.idp_id,
@@ -1278,6 +1296,7 @@ func (q *Queries) ListInstancesWithPagination(ctx context.Context, arg ListInsta
 			&i.FlavorVersion.MinecraftVersion,
 			&i.FlavorVersion.MinPlayers,
 			&i.FlavorVersion.MaxPlayers,
+			&i.FlavorVersion.ImageID,
 			&i.Chunk.ID,
 			&i.Chunk.Name,
 			&i.Chunk.Description,
@@ -1452,6 +1471,22 @@ type UpdateFlavorVersionBuildStatusParams struct {
 
 func (q *Queries) UpdateFlavorVersionBuildStatus(ctx context.Context, arg UpdateFlavorVersionBuildStatusParams) error {
 	_, err := q.db.Exec(ctx, updateFlavorVersionBuildStatus, arg.BuildStatus, arg.ID)
+	return err
+}
+
+const updateFlavorVersionImageID = `-- name: UpdateFlavorVersionImageID :exec
+UPDATE flavor_versions SET
+    image_id = $1
+WHERE id = $2
+`
+
+type UpdateFlavorVersionImageIDParams struct {
+	ImageID *string
+	ID      string
+}
+
+func (q *Queries) UpdateFlavorVersionImageID(ctx context.Context, arg UpdateFlavorVersionImageIDParams) error {
+	_, err := q.db.Exec(ctx, updateFlavorVersionImageID, arg.ImageID, arg.ID)
 	return err
 }
 

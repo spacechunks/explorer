@@ -30,16 +30,12 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/google/go-containerregistry/pkg/name"
-	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/jackc/pgx/v5"
 	chunkv1alpha1 "github.com/spacechunks/explorer/api/chunk/v1alpha1"
 	instancev1alpha1 "github.com/spacechunks/explorer/api/instance/v1alpha1"
 	"github.com/spacechunks/explorer/controlplane/blob"
 	apierrs "github.com/spacechunks/explorer/controlplane/errors"
 	"github.com/spacechunks/explorer/internal/file"
-	"github.com/spacechunks/explorer/internal/image"
-	imgtestdata "github.com/spacechunks/explorer/internal/image/testdata"
 	"github.com/spacechunks/explorer/internal/resource"
 	"github.com/spacechunks/explorer/internal/resource/codec"
 	"github.com/spacechunks/explorer/test"
@@ -1239,21 +1235,17 @@ func TestBuildFlavorVersion(t *testing.T) {
 				c   = fixture.Chunk(func(tmp *resource.Chunk) {
 					tmp.Flavors[0].Versions[0].FileHashes = testdata.ComputeFileHashes(t, "./testdata/serverdata")
 				})
-				auth = remote.WithAuth(&image.Auth{
-					Username: fixture.OCIRegsitryUser,
-					Password: fixture.OCIRegistryPass,
-				})
 			)
 
 			var (
-				cp       = fixture.NewControlPlane(t)
-				endpoint = fixture.RunRegistry(t)
-				fakes3   = fixture.RunFakeS3(t)
+				cp            = fixture.NewControlPlane(t)
+				fakeServerAPI = fixture.NewFakeServerAPI(t)
+				fakes3        = fixture.RunFakeS3(t)
 			)
 
 			cp.Run(t,
-				fixture.WithOCIRegistryEndpoint(endpoint),
 				fixture.WithFakeS3Endpoint(fakes3.Endpoint),
+				fixture.WithServerAPIEndpoint(fakeServerAPI.URL),
 			)
 
 			fixture.RunFakeCRI(t)
@@ -1266,23 +1258,13 @@ func TestBuildFlavorVersion(t *testing.T) {
 
 			if tt.err == nil {
 				fakes3.UploadObject(t, blob.ChangeSetKey(flavorVersionID), testdata.FullChangeSetFile)
+				fakes3.UploadObject(t, blob.ServerKey(fixture.MinecraftVersion), buildServerTarGz(t))
 			}
-
-			// push base image needed for testing
-
-			pusher, err := remote.NewPusher(auth)
-			require.NoError(t, err)
-
-			baseImgRef, err := name.ParseReference(fmt.Sprintf("%s/%s", endpoint, fixture.BaseImage))
-			require.NoError(t, err)
-
-			err = pusher.Push(ctx, baseImgRef, imgtestdata.Image(t))
-			require.NoError(t, err)
 
 			cp.AddUserAPIKey(t, &ctx, c.Owner)
 			client := cp.ChunkClient(t)
 
-			_, err = client.BuildFlavorVersion(ctx, &chunkv1alpha1.BuildFlavorVersionRequest{
+			_, err := client.BuildFlavorVersion(ctx, &chunkv1alpha1.BuildFlavorVersionRequest{
 				FlavorVersionId: flavorVersionID,
 			})
 
@@ -1306,35 +1288,25 @@ func TestBuildFlavorVersion(t *testing.T) {
 					t.Fatal("timout reached")
 					return
 				case <-ticker.C:
-					reg, err := name.NewRegistry(endpoint)
+					version, err := cp.Postgres.DB.FlavorVersionByID(ctx, flavorVersionID)
 					require.NoError(t, err)
 
-					p, err := remote.NewPuller(auth)
-					require.NoError(t, err)
-
-					cat, err := p.Catalog(ctx, reg)
-					require.NoError(t, err)
-
-					if !slices.Contains(cat, flavorVersionID) {
+					if version.BuildStatus != resource.FlavorVersionBuildStatusCompleted {
 						continue
 					}
 
-					h, err := p.Lister(ctx, reg.Repo(flavorVersionID))
+					images := fakeServerAPI.Images()
+					idx := slices.IndexFunc(images, func(img fixture.FakeServerAPIImage) bool {
+						return img.Name == flavorVersionID
+					})
+					require.NotEqual(t, -1, idx, "expected an image named after the flavor version id to exist")
+
+					actualChunk, err := client.GetChunk(ctx, &chunkv1alpha1.GetChunkRequest{
+						Id: c.ID,
+					})
 					require.NoError(t, err)
-
-					for h.HasNext() {
-						tags, err := h.Next(ctx)
-						require.NoError(t, err)
-
-						if /*slices.Contains(tags.Tags, "checkpoint") &&*/ slices.Contains(tags.Tags, "base") {
-							actualChunk, err := client.GetChunk(ctx, &chunkv1alpha1.GetChunkRequest{
-								Id: c.ID,
-							})
-							require.NoError(t, err)
-							require.True(t, actualChunk.Chunk.Flavors[0].Versions[0].FilesUploaded)
-							return
-						}
-					}
+					require.True(t, actualChunk.Chunk.Flavors[0].Versions[0].FilesUploaded)
+					return
 				}
 			}
 		})

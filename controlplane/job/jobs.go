@@ -50,7 +50,7 @@ func (c SpanContext) OTel() trace.SpanContext {
 
 type CreateImage struct {
 	FlavorVersionID string `json:"flavorVersionId"`
-	BaseImage       string `json:"baseImage"`
+	ServerVersion   string `json:"serverVersion"`
 	OCIRegistry     string `json:"registry"`
 
 	// below used for debug proposes
@@ -71,7 +71,7 @@ func (c CreateImage) Validate() error {
 		return ErrInvalidFlavorVersionID
 	}
 
-	if c.BaseImage == "" {
+	if c.ServerVersion == "" {
 		return ErrInvalidBaseImage
 	}
 

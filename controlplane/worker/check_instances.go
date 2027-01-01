@@ -66,7 +66,7 @@ func (w *CheckInstancesWorker) Work(ctx context.Context, _ *river.Job[job.CheckI
 	for _, ref := range refs {
 		logger := w.logger.With("instance_id", ref.InstanceID, "server_id", ref.ServerID)
 
-		if _, err := w.serverClient.GetServer(ctx, ref.ServerID); err != nil {
+		if _, err := w.serverClient.GetMinigameServer(ctx, ref.ServerID); err != nil {
 			if !errors.Is(err, serverapi.ErrServerNotFound) {
 				logger.ErrorContext(ctx, "failed to get server", "err", err)
 				continue

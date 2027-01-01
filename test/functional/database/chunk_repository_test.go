@@ -109,7 +109,7 @@ func TestInsertJob(t *testing.T) {
 
 	riverJob := job.CreateImage{
 		FlavorVersionID: "adawdddd",
-		BaseImage:       "111",
+		ServerVersion:   "111",
 		OCIRegistry:     "3333",
 	}
 
@@ -203,9 +203,10 @@ func TestGetMinecraftVersion(t *testing.T) {
 		ctx      = context.Background()
 		pg       = fixture.NewPostgres()
 		expected = resource.MinecraftVersion{
-			Version:   "1.21.7",
-			ImageURL:  "localhost/lol",
-			CreatedAt: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC),
+			Version:        "1.21.7",
+			ImageURL:       "localhost/lol",
+			CreatedAt:      time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC),
+			ServerFlavorID: "019f0a7e-6e97-7f1e-9d9a-3a6a8e7f3b1a",
 		}
 	)
 
@@ -213,10 +214,11 @@ func TestGetMinecraftVersion(t *testing.T) {
 
 	_, err := pg.Pool.Exec(
 		ctx,
-		`INSERT INTO minecraft_versions (version, image_url, created_at) VALUES ($1, $2, $3)`,
+		`INSERT INTO minecraft_versions (version, image_url, created_at, server_flavor_id) VALUES ($1, $2, $3, $4)`,
 		expected.Version,
 		expected.ImageURL,
 		expected.CreatedAt,
+		expected.ServerFlavorID,
 	)
 	require.NoError(t, err)
 

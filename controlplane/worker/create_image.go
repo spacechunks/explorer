@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,26 +33,33 @@ import (
 	"github.com/spacechunks/explorer/controlplane/blob"
 	"github.com/spacechunks/explorer/controlplane/chunk"
 	"github.com/spacechunks/explorer/controlplane/job"
+	"github.com/spacechunks/explorer/controlplane/serverapi"
 	"github.com/spacechunks/explorer/controlplane/serverconfig"
 	"github.com/spacechunks/explorer/internal/file"
 	"github.com/spacechunks/explorer/internal/image"
 	"github.com/spacechunks/explorer/internal/resource"
 	"github.com/spacechunks/explorer/internal/tarhelper"
+	imagev1 "github.com/spacechunks/image/v1"
 	"go.opentelemetry.io/otel/trace"
 )
 
 type CreateImageWorkerConfig struct {
 	ImagePlatform string
+
+	// ImageStatusCheckInterval is how often the server api is polled for
+	// the uploaded image's state while waiting for it to become ready.
+	ImageStatusCheckInterval time.Duration
 }
 
 type CreateImageWorker struct {
 	logger *slog.Logger
 	river.WorkerDefaults[job.CreateImage]
-	repo       chunk.Repository
-	store      blob.S3Store
-	imgService image.Service
-	jobClient  job.Client
-	cfg        CreateImageWorkerConfig
+	repo         chunk.Repository
+	store        blob.S3Store
+	imgService   image.Service
+	jobClient    job.Client
+	cfg          CreateImageWorkerConfig
+	serverClient serverapi.Client
 }
 
 func NewCreateImageWorker(
@@ -61,14 +69,16 @@ func NewCreateImageWorker(
 	jobClient job.Client,
 	store blob.S3Store,
 	cfg CreateImageWorkerConfig,
+	serverClient serverapi.Client,
 ) *CreateImageWorker {
 	return &CreateImageWorker{
-		logger:     logger,
-		repo:       repo,
-		store:      store,
-		imgService: imgSvc,
-		jobClient:  jobClient,
-		cfg:        cfg,
+		logger:       logger,
+		repo:         repo,
+		store:        store,
+		imgService:   imgSvc,
+		jobClient:    jobClient,
+		cfg:          cfg,
+		serverClient: serverClient,
 	}
 }
 
@@ -121,14 +131,41 @@ func (w *CreateImageWorker) Work(ctx context.Context, riverJob *river.Job[job.Cr
 		return fmt.Errorf("validate args: %w", err)
 	}
 
-	baseImg, err := w.imgService.Pull(ctx, riverJob.Args.BaseImage, w.cfg.ImagePlatform)
-	if err != nil {
-		return fmt.Errorf("pull image: %w", err)
-	}
-
 	version, err := w.repo.FlavorVersionByID(ctx, riverJob.Args.FlavorVersionID)
 	if err != nil {
 		return fmt.Errorf("flavor version: %w", err)
+	}
+
+	images, err := w.serverClient.ListImages(ctx)
+	if err != nil {
+		return fmt.Errorf("list images: %w", err)
+	}
+
+	// an image is uniquely identified by having its name set to the flavor
+	// version id it was built for, so if one already exists we reuse it
+	// instead of creating a duplicate.
+	idx := slices.IndexFunc(images, func(i serverapi.Image) bool {
+		return i.Name == riverJob.Args.FlavorVersionID
+	})
+
+	var img serverapi.Image
+	if idx != -1 {
+		img = images[idx]
+	} else {
+		img, err = w.serverClient.CreateImage(ctx, riverJob.Args.FlavorVersionID, map[string]string{
+			"explorer.chunks.space/flavor-version-id": riverJob.Args.FlavorVersionID,
+			"explorer.chunks.space/flavor-id":         riverJob.Args.FlavorID,
+			"explorer.chunks.space/flavor-name":       riverJob.Args.FlavorName,
+			"explorer.chunks.space/chunk-name":        riverJob.Args.ChunkName,
+			"explorer.chunks.space/chunk-id":          riverJob.Args.ChunkID,
+		})
+		if err != nil {
+			return fmt.Errorf("create image: %w", err)
+		}
+	}
+
+	if err := w.repo.UpdateFlavorVersionImageID(ctx, riverJob.Args.FlavorVersionID, img.ID); err != nil {
+		return fmt.Errorf("set image id: %w", err)
 	}
 
 	var (
@@ -149,8 +186,8 @@ func (w *CreateImageWorker) Work(ctx context.Context, riverJob *river.Job[job.Cr
 		}
 	}()
 
-	if err := os.MkdirAll(rootDir, os.ModePerm); err != nil {
-		return fmt.Errorf("create root dir: %w", err)
+	if err := os.MkdirAll(serverRootDir, os.ModePerm); err != nil {
+		return fmt.Errorf("create server root dir: %w", err)
 	}
 
 	tb, err := os.Create(rootDir + "/changeset.tar.gz")
@@ -159,6 +196,28 @@ func (w *CreateImageWorker) Work(ctx context.Context, riverJob *river.Job[job.Cr
 	}
 
 	defer tb.Close()
+
+	serverTarFile, err := os.Create(rootDir + "/server.tar.gz")
+	if err != nil {
+		return fmt.Errorf("open server file: %w", err)
+	}
+
+	defer serverTarFile.Close()
+
+	if err := w.store.WriteTo(ctx, blob.ServerKey(riverJob.Args.ServerVersion), serverTarFile); err != nil {
+		return fmt.Errorf("write server: %w", err)
+	}
+
+	if _, err := serverTarFile.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("seek: %w", err)
+	}
+
+	// the server tarball contains server.jar and, optionally, plugin files
+	// under plugins/, both already relative to the server root, so they can
+	// be untarred directly into serverRootDir.
+	if _, err := tarhelper.Untar(serverTarFile, serverRootDir); err != nil {
+		return fmt.Errorf("untar server: %w", err)
+	}
 
 	if err := w.store.WriteTo(ctx, blob.ChangeSetKey(version.ID), tb); err != nil {
 		return fmt.Errorf("write tarball: %w", err)
@@ -194,16 +253,49 @@ func (w *CreateImageWorker) Work(ctx context.Context, riverJob *river.Job[job.Cr
 		return fmt.Errorf("sanitize configs: %w", err)
 	}
 
-	// it is VERY important we specify the parent of the server root directory,
-	// because only paths starting INSIDE the passed directory are preserved.
-	// so, in our case we specify files/opt/paper to keep the /opt/paper prefix.
-	img, err := image.AppendLayer(baseImg, filesDir)
+	imageFile, err := os.OpenFile(rootDir+"/image.tar.zst", os.O_CREATE|os.O_TRUNC|os.O_RDWR, os.ModePerm)
 	if err != nil {
-		return fmt.Errorf("append layer: %w", err)
+		return fmt.Errorf("open image.tar.zst: %w", err)
 	}
 
-	if err := w.imgService.Push(ctx, img, ref); err != nil {
-		return fmt.Errorf("push image: %w", err)
+	defer imageFile.Close()
+
+	imageCfg := imagev1.Config{
+		Platform: riverJob.Args.ServerVersion, // ugly, but good enough for now
+		CMD: []string{
+			"java",
+			"-jar",
+			"server.jar",
+		},
+		Version:   riverJob.Args.ServerVersion,
+		Created:   time.Now().Format(time.RFC3339),
+		CreatedBy: "chunk-explorer-control-plane",
+		Labels: map[string]any{
+			"explorer.chunks.space/flavor-version-id": riverJob.Args.FlavorVersionID,
+			"explorer.chunks.space/flavor-id":         riverJob.Args.FlavorID,
+			"explorer.chunks.space/flavor-name":       riverJob.Args.FlavorName,
+			"explorer.chunks.space/chunk-name":        riverJob.Args.ChunkName,
+			"explorer.chunks.space/chunk-id":          riverJob.Args.ChunkID,
+		},
+	}
+
+	if err := imagev1.FromDirectory(serverRootDir, imageFile, imageCfg); err != nil {
+		return fmt.Errorf("create image: %w", err)
+	}
+
+	// if we reused an already uploaded image, there is nothing left to do.
+	if img.State != serverapi.ImageStateCreated {
+		if _, err := imageFile.Seek(0, io.SeekStart); err != nil {
+			return fmt.Errorf("seek image file: %w", err)
+		}
+
+		if err := w.serverClient.UploadImage(ctx, img.ID, "image.tar.zst", imageFile); err != nil {
+			return fmt.Errorf("upload image: %w", err)
+		}
+
+		if err := w.waitForImageCreated(ctx, img.ID); err != nil {
+			return err
+		}
 	}
 
 	if err := w.repo.UpdateFlavorVersionBuildStatus(
@@ -220,6 +312,34 @@ func (w *CreateImageWorker) Work(ctx context.Context, riverJob *river.Job[job.Cr
 func (w *CreateImageWorker) Timeout(*river.Job[job.CreateImage]) time.Duration {
 	// hetzner is somewhat slow, so the default timeout fo 1m is not enough
 	return 10 * time.Minute // TODO: configurable
+}
+
+func (w *CreateImageWorker) waitForImageCreated(ctx context.Context, imageID string) error {
+	ticker := time.NewTicker(w.cfg.ImageStatusCheckInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			img, err := w.serverClient.GetImage(ctx, imageID)
+			if err != nil {
+				w.logger.ErrorContext(ctx, "failed to get image status", "image_id", imageID, "err", err)
+				continue
+			}
+
+			switch img.State {
+			case serverapi.ImageStateCreated:
+				return nil
+			case serverapi.ImageStateError:
+				w.logger.ErrorContext(ctx, "image entered error state", "image_id", imageID)
+				return fmt.Errorf("image %s entered error state", imageID)
+			default:
+				// still processing (upload_pending), keep polling
+			}
+		}
+	}
 }
 
 func (w *CreateImageWorker) upload(ctx context.Context, filePaths []string) error {

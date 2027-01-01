@@ -142,6 +142,11 @@ func (db *DB) LatestFlavorVersion(ctx context.Context, flavorID string) (resourc
 			return strings.Compare(hashes[i].Path, hashes[j].Path) < 0
 		})
 
+		var imageID string
+		if latest.ImageID != nil {
+			imageID = *latest.ImageID
+		}
+
 		ret = resource.FlavorVersion{
 			ID:            latest.ID,
 			Version:       latest.Version,
@@ -151,6 +156,7 @@ func (db *DB) LatestFlavorVersion(ctx context.Context, flavorID string) (resourc
 			MinPlayers:    uint32(latest.MinPlayers),
 			MaxPlayers:    uint32(latest.MaxPlayers),
 			FilesUploaded: latest.FilesUploaded,
+			ImageID:       imageID,
 		}
 
 		return nil
@@ -261,6 +267,12 @@ func (db *DB) FlavorVersionByID(ctx context.Context, id string) (resource.Flavor
 		hashes := make([]file.Hash, 0, len(rows))
 
 		row := rows[0]
+
+		var imageID string
+		if row.ImageID != nil {
+			imageID = *row.ImageID
+		}
+
 		ret = resource.FlavorVersion{
 			ID:               row.ID,
 			Version:          row.Version,
@@ -271,6 +283,7 @@ func (db *DB) FlavorVersionByID(ctx context.Context, id string) (resource.Flavor
 			CreatedAt:        row.CreatedAt,
 			MinPlayers:       uint32(row.MinPlayers),
 			MaxPlayers:       uint32(row.MaxPlayers),
+			ImageID:          imageID,
 		}
 
 		var expiryDate *time.Time
@@ -430,6 +443,11 @@ func (db *DB) FlavorByID(ctx context.Context, id string) (resource.Flavor, error
 				presignedURL = &row.PresignedUrl.String
 			}
 
+			var imageID string
+			if row.ImageID != nil {
+				imageID = *row.ImageID
+			}
+
 			vers = append(vers, resource.FlavorVersion{
 				ID:                     *r.ID_2,
 				Version:                r.Version.String,
@@ -442,6 +460,7 @@ func (db *DB) FlavorByID(ctx context.Context, id string) (resource.Flavor, error
 				PresignedURL:           presignedURL,
 				MinPlayers:             uint32(r.MinPlayers.Int32),
 				MaxPlayers:             uint32(r.MaxPlayers.Int32),
+				ImageID:                imageID,
 			})
 		}
 
@@ -494,5 +513,14 @@ func (db *DB) AddFlavorVersionFileHashes(ctx context.Context, flavorVersionID st
 		}
 
 		return nil
+	})
+}
+
+func (db *DB) UpdateFlavorVersionImageID(ctx context.Context, flavorVersionID string, imageID string) error {
+	return db.do(ctx, func(q *query.Queries) error {
+		return q.UpdateFlavorVersionImageID(ctx, query.UpdateFlavorVersionImageIDParams{
+			ID:      flavorVersionID,
+			ImageID: &imageID,
+		})
 	})
 }

@@ -28,6 +28,7 @@ type Config struct {
 	OCIRegistryPass               string
 	ImageCacheDir                 string
 	ImagePlatform                 string
+	ImageStatusCheckInterval      time.Duration
 	CheckpointJobTimeout          time.Duration
 	CheckpointStatusCheckInterval time.Duration
 	ServerAPIEndpoint             string

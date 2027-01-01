@@ -131,7 +131,6 @@ func (db *DB) ListChunks(ctx context.Context, pageSize int, afterID *string) ([]
 		m := make(map[string][]chunkRelationsRow)
 		order := make([]string, 0)
 		for _, r := range rows {
-			// TODO: add min and max players
 			rel := chunkRelationsRow{
 				ChunkID:        r.ID,
 				ChunkName:      r.Name,
@@ -192,11 +191,17 @@ func (db *DB) ListChunks(ctx context.Context, pageSize int, afterID *string) ([]
 				flavorDeletedAt = &r.DeletedAt_2.Time
 			}
 
+			var imageID string
+			if r.ImageID != nil {
+				imageID = *r.ImageID
+			}
+
 			rel.PresingedURLExpiryDate = expiryDate
 			rel.PresignedURL = presignedURL
 			rel.ThumbnailHash = thumbnailHash
 			rel.ChunkDeletedAt = chunkDeletedAt
 			rel.FlavorDeletedAt = flavorDeletedAt
+			rel.ImageID = imageID
 
 			if _, ok := m[r.ID]; !ok {
 				order = append(order, r.ID)
@@ -241,9 +246,10 @@ func (db *DB) GetMinecraftVersionByVersion(ctx context.Context, version string) 
 		}
 
 		ret = resource.MinecraftVersion{
-			Version:   v.Version,
-			ImageURL:  v.ImageUrl,
-			CreatedAt: v.CreatedAt.Time,
+			Version:        v.Version,
+			ImageURL:       v.ImageUrl,
+			CreatedAt:      v.CreatedAt.Time,
+			ServerFlavorID: v.ServerFlavorID,
 		}
 
 		return nil
@@ -325,6 +331,11 @@ func (db *DB) ChunkByFlavorID(ctx context.Context, flavorID string) (resource.Ch
 		relationRows := make([]chunkRelationsRow, 0, len(rows))
 
 		for _, r := range rows {
+			var imageID string
+			if r.FlavorVersion.ImageID != nil {
+				imageID = *r.FlavorVersion.ImageID
+			}
+
 			rel := chunkRelationsRow{
 				ChunkID:        r.Chunk.ID,
 				ChunkName:      r.Chunk.Name,
@@ -348,6 +359,7 @@ func (db *DB) ChunkByFlavorID(ctx context.Context, flavorID string) (resource.Ch
 				FlavorVersionCreatedAt: r.FlavorVersion.CreatedAt.UTC(),
 				MinPlayers:             uint32(r.FlavorVersion.MinPlayers),
 				MaxPlayers:             uint32(r.FlavorVersion.MaxPlayers),
+				ImageID:                imageID,
 
 				FilePath: r.FlavorVersionFile.FilePath,
 				FileHash: r.FlavorVersionFile.FileHash,
@@ -476,11 +488,17 @@ func (db *DB) getChunkByID(ctx context.Context, q *query.Queries, id string) (re
 			flavorDeletedAt = &r.DeletedAt_2.Time
 		}
 
+		var imageID string
+		if r.ImageID != nil {
+			imageID = *r.ImageID
+		}
+
 		rel.PresingedURLExpiryDate = expiryDate
 		rel.PresignedURL = presignedURL
 		rel.ThumbnailHash = thumbnailHash
 		rel.ChunkDeletedAt = chunkDeletedAt
 		rel.FlavorDeletedAt = flavorDeletedAt
+		rel.ImageID = imageID
 
 		relationRows = append(relationRows, rel)
 	}
@@ -516,6 +534,7 @@ type chunkRelationsRow struct {
 	PresignedURL           *string
 	MinPlayers             uint32
 	MaxPlayers             uint32
+	ImageID                string
 
 	FilePath string
 	FileHash string
@@ -594,6 +613,7 @@ func collectChunks(rows []chunkRelationsRow) resource.Chunk {
 					PresignedURL:           r.PresignedURL,
 					MinPlayers:             r.MinPlayers,
 					MaxPlayers:             r.MaxPlayers,
+					ImageID:                r.ImageID,
 				}
 			}
 		}

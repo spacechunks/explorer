@@ -25,3 +25,7 @@ const CASKeyPrefix = "explorer/blobs/cas"
 func ChangeSetKey(versionID string) string {
 	return fmt.Sprintf("explorer/blobs/%s/changeset.tar.gz", versionID)
 }
+
+func ServerKey(serverVersion string) string {
+	return fmt.Sprintf("explorer/mc-versions/%s.tar.gz", serverVersion)
+}

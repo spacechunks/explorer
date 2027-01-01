@@ -1347,6 +1347,54 @@ func (_c *MockChunkRepository_UpdateFlavorVersionBuildStatus_Call) RunAndReturn(
 	return _c
 }
 
+// UpdateFlavorVersionImageID provides a mock function with given fields: ctx, flavorVersionID, imageID
+func (_m *MockChunkRepository) UpdateFlavorVersionImageID(ctx context.Context, flavorVersionID string, imageID string) error {
+	ret := _m.Called(ctx, flavorVersionID, imageID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateFlavorVersionImageID")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, string, string) error); ok {
+		r0 = rf(ctx, flavorVersionID, imageID)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// MockChunkRepository_UpdateFlavorVersionImageID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateFlavorVersionImageID'
+type MockChunkRepository_UpdateFlavorVersionImageID_Call struct {
+	*mock.Call
+}
+
+// UpdateFlavorVersionImageID is a helper method to define mock.On call
+//   - ctx context.Context
+//   - flavorVersionID string
+//   - imageID string
+func (_e *MockChunkRepository_Expecter) UpdateFlavorVersionImageID(ctx interface{}, flavorVersionID interface{}, imageID interface{}) *MockChunkRepository_UpdateFlavorVersionImageID_Call {
+	return &MockChunkRepository_UpdateFlavorVersionImageID_Call{Call: _e.mock.On("UpdateFlavorVersionImageID", ctx, flavorVersionID, imageID)}
+}
+
+func (_c *MockChunkRepository_UpdateFlavorVersionImageID_Call) Run(run func(ctx context.Context, flavorVersionID string, imageID string)) *MockChunkRepository_UpdateFlavorVersionImageID_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(string), args[2].(string))
+	})
+	return _c
+}
+
+func (_c *MockChunkRepository_UpdateFlavorVersionImageID_Call) Return(_a0 error) *MockChunkRepository_UpdateFlavorVersionImageID_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *MockChunkRepository_UpdateFlavorVersionImageID_Call) RunAndReturn(run func(context.Context, string, string) error) *MockChunkRepository_UpdateFlavorVersionImageID_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // UpdateFlavorVersionPresignedURLData provides a mock function with given fields: ctx, flavorVersionID, date, url
 func (_m *MockChunkRepository) UpdateFlavorVersionPresignedURLData(ctx context.Context, flavorVersionID string, date time.Time, url string) error {
 	ret := _m.Called(ctx, flavorVersionID, date, url)

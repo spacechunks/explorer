@@ -21,7 +21,6 @@ package worker_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"testing"
@@ -39,7 +38,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const registryEndpoint = "registry.example.com"
+const flavorID = "flavor-id"
 
 func TestCreateInstanceWorker(t *testing.T) {
 	var (
@@ -47,10 +46,10 @@ func TestCreateInstanceWorker(t *testing.T) {
 		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
 		mockInsRepo      = mock.NewMockInstanceRepository(t)
 		mockServerClient = mock.NewMockServerapiClient(t)
+		mockChunkRepo    = mock.NewMockChunkRepository(t)
 		ins              = fixture.Instance()
 		serverID         = "server-id"
 		port             = uint16(25565)
-		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
 	)
 	defer cancel()
 
@@ -58,8 +57,12 @@ func TestCreateInstanceWorker(t *testing.T) {
 		GetInstanceByID(mocky.Anything, ins.ID).
 		Return(ins, nil)
 
+	mockChunkRepo.EXPECT().
+		GetMinecraftVersionByVersion(mocky.Anything, ins.FlavorVersion.MinecraftVersion).
+		Return(resource.MinecraftVersion{ServerFlavorID: flavorID}, nil)
+
 	mockServerClient.EXPECT().
-		CreateServer(mocky.Anything, ins.ID, image).
+		CreateMinigameServer(mocky.Anything, ins.ID, flavorID, ins.FlavorVersion.ImageID, mocky.Anything).
 		Return(serverID, nil)
 
 	mockInsRepo.EXPECT().
@@ -67,8 +70,8 @@ func TestCreateInstanceWorker(t *testing.T) {
 		Return(nil)
 
 	mockServerClient.EXPECT().
-		GetServer(mocky.Anything, serverID).
-		Return(serverapi.Status{
+		GetMinigameServer(mocky.Anything, serverID).
+		Return(serverapi.MinigameServer{
 			State: serverapi.StateRunning,
 			Network: &serverapi.Network{
 				Address: "10.0.0.1",
@@ -93,11 +96,11 @@ func TestCreateInstanceWorker(t *testing.T) {
 	w := worker.NewCreateInstanceWorker(
 		logger,
 		mockInsRepo,
+		mockChunkRepo,
 		mockServerClient,
 		worker.CreateInstanceWorkerConfig{
 			Timeout:             10 * time.Second,
 			StatusCheckInterval: 5 * time.Millisecond,
-			RegistryEndpoint:    registryEndpoint,
 		},
 	)
 
@@ -122,9 +125,9 @@ func TestCreateInstanceWorkerJobTimeoutExceeded(t *testing.T) {
 		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
 		mockInsRepo      = mock.NewMockInstanceRepository(t)
 		mockServerClient = mock.NewMockServerapiClient(t)
+		mockChunkRepo    = mock.NewMockChunkRepository(t)
 		ins              = fixture.Instance()
 		serverID         = "server-id"
-		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
 	)
 	defer cancel()
 
@@ -132,8 +135,12 @@ func TestCreateInstanceWorkerJobTimeoutExceeded(t *testing.T) {
 		GetInstanceByID(mocky.Anything, ins.ID).
 		Return(ins, nil)
 
+	mockChunkRepo.EXPECT().
+		GetMinecraftVersionByVersion(mocky.Anything, ins.FlavorVersion.MinecraftVersion).
+		Return(resource.MinecraftVersion{ServerFlavorID: flavorID}, nil)
+
 	mockServerClient.EXPECT().
-		CreateServer(mocky.Anything, ins.ID, image).
+		CreateMinigameServer(mocky.Anything, ins.ID, flavorID, ins.FlavorVersion.ImageID, mocky.Anything).
 		Return(serverID, nil)
 
 	mockInsRepo.EXPECT().
@@ -143,13 +150,13 @@ func TestCreateInstanceWorkerJobTimeoutExceeded(t *testing.T) {
 	// the server never reaches a terminal state before the job's context
 	// is done, so the worker has to fall back to the ctx.Done() branch.
 	mockServerClient.EXPECT().
-		GetServer(mocky.Anything, serverID).
-		Return(serverapi.Status{
+		GetMinigameServer(mocky.Anything, serverID).
+		Return(serverapi.MinigameServer{
 			State: serverapi.StateCreating,
 		}, nil)
 
 	mockServerClient.EXPECT().
-		DeleteServer(mocky.Anything, serverID).
+		DeleteMinigameServer(mocky.Anything, serverID).
 		Return(nil)
 
 	// the job exhausts its only attempt, so the worker is expected to
@@ -166,11 +173,11 @@ func TestCreateInstanceWorkerJobTimeoutExceeded(t *testing.T) {
 	w := worker.NewCreateInstanceWorker(
 		logger,
 		mockInsRepo,
+		mockChunkRepo,
 		mockServerClient,
 		worker.CreateInstanceWorkerConfig{
 			Timeout:             30 * time.Millisecond,
 			StatusCheckInterval: 5 * time.Millisecond,
-			RegistryEndpoint:    registryEndpoint,
 		},
 	)
 
@@ -207,9 +214,9 @@ func TestCreateInstanceWorkerTimeoutDeletesServerEvenIfDeleteFails(t *testing.T)
 		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
 		mockInsRepo      = mock.NewMockInstanceRepository(t)
 		mockServerClient = mock.NewMockServerapiClient(t)
+		mockChunkRepo    = mock.NewMockChunkRepository(t)
 		ins              = fixture.Instance()
 		serverID         = "server-id"
-		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
 	)
 	defer cancel()
 
@@ -217,8 +224,12 @@ func TestCreateInstanceWorkerTimeoutDeletesServerEvenIfDeleteFails(t *testing.T)
 		GetInstanceByID(mocky.Anything, ins.ID).
 		Return(ins, nil)
 
+	mockChunkRepo.EXPECT().
+		GetMinecraftVersionByVersion(mocky.Anything, ins.FlavorVersion.MinecraftVersion).
+		Return(resource.MinecraftVersion{ServerFlavorID: flavorID}, nil)
+
 	mockServerClient.EXPECT().
-		CreateServer(mocky.Anything, ins.ID, image).
+		CreateMinigameServer(mocky.Anything, ins.ID, flavorID, ins.FlavorVersion.ImageID, mocky.Anything).
 		Return(serverID, nil)
 
 	mockInsRepo.EXPECT().
@@ -226,13 +237,13 @@ func TestCreateInstanceWorkerTimeoutDeletesServerEvenIfDeleteFails(t *testing.T)
 		Return(nil)
 
 	mockServerClient.EXPECT().
-		GetServer(mocky.Anything, serverID).
-		Return(serverapi.Status{
+		GetMinigameServer(mocky.Anything, serverID).
+		Return(serverapi.MinigameServer{
 			State: serverapi.StateCreating,
 		}, nil)
 
 	mockServerClient.EXPECT().
-		DeleteServer(mocky.Anything, serverID).
+		DeleteMinigameServer(mocky.Anything, serverID).
 		Return(errors.New("delete failed"))
 
 	mockInsRepo.EXPECT().
@@ -247,11 +258,11 @@ func TestCreateInstanceWorkerTimeoutDeletesServerEvenIfDeleteFails(t *testing.T)
 	w := worker.NewCreateInstanceWorker(
 		logger,
 		mockInsRepo,
+		mockChunkRepo,
 		mockServerClient,
 		worker.CreateInstanceWorkerConfig{
 			Timeout:             30 * time.Millisecond,
 			StatusCheckInterval: 5 * time.Millisecond,
-			RegistryEndpoint:    registryEndpoint,
 		},
 	)
 
@@ -282,17 +293,21 @@ func TestCreateInstanceWorkerServerError(t *testing.T) {
 		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
 		mockInsRepo      = mock.NewMockInstanceRepository(t)
 		mockServerClient = mock.NewMockServerapiClient(t)
+		mockChunkRepo    = mock.NewMockChunkRepository(t)
 		ins              = fixture.Instance()
 		serverID         = "server-id"
-		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
 	)
 
 	mockInsRepo.EXPECT().
 		GetInstanceByID(mocky.Anything, ins.ID).
 		Return(ins, nil)
 
+	mockChunkRepo.EXPECT().
+		GetMinecraftVersionByVersion(mocky.Anything, ins.FlavorVersion.MinecraftVersion).
+		Return(resource.MinecraftVersion{ServerFlavorID: flavorID}, nil)
+
 	mockServerClient.EXPECT().
-		CreateServer(mocky.Anything, ins.ID, image).
+		CreateMinigameServer(mocky.Anything, ins.ID, flavorID, ins.FlavorVersion.ImageID, mocky.Anything).
 		Return(serverID, nil)
 
 	mockInsRepo.EXPECT().
@@ -300,13 +315,13 @@ func TestCreateInstanceWorkerServerError(t *testing.T) {
 		Return(nil)
 
 	mockServerClient.EXPECT().
-		GetServer(mocky.Anything, serverID).
-		Return(serverapi.Status{
+		GetMinigameServer(mocky.Anything, serverID).
+		Return(serverapi.MinigameServer{
 			State: serverapi.StateError,
 		}, nil)
 
 	mockServerClient.EXPECT().
-		DeleteServer(mocky.Anything, serverID).
+		DeleteMinigameServer(mocky.Anything, serverID).
 		Return(nil)
 
 	mockInsRepo.EXPECT().
@@ -321,11 +336,11 @@ func TestCreateInstanceWorkerServerError(t *testing.T) {
 	w := worker.NewCreateInstanceWorker(
 		logger,
 		mockInsRepo,
+		mockChunkRepo,
 		mockServerClient,
 		worker.CreateInstanceWorkerConfig{
 			Timeout:             10 * time.Second,
 			StatusCheckInterval: 5 * time.Millisecond,
-			RegistryEndpoint:    registryEndpoint,
 		},
 	)
 
@@ -346,7 +361,7 @@ func TestCreateInstanceWorkerServerError(t *testing.T) {
 	require.ErrorContains(t, err, serverID)
 }
 
-// if GetServer reports that the server does not exist (anymore), there is
+// if GetMinigameServer reports that the server does not exist (anymore), there is
 // nothing left to wait for, so the job must be canceled instead of being
 // retried, and the instance must be removed.
 func TestCreateInstanceWorkerServerNotFound(t *testing.T) {
@@ -355,17 +370,21 @@ func TestCreateInstanceWorkerServerNotFound(t *testing.T) {
 		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
 		mockInsRepo      = mock.NewMockInstanceRepository(t)
 		mockServerClient = mock.NewMockServerapiClient(t)
+		mockChunkRepo    = mock.NewMockChunkRepository(t)
 		ins              = fixture.Instance()
 		serverID         = "server-id"
-		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
 	)
 
 	mockInsRepo.EXPECT().
 		GetInstanceByID(mocky.Anything, ins.ID).
 		Return(ins, nil)
 
+	mockChunkRepo.EXPECT().
+		GetMinecraftVersionByVersion(mocky.Anything, ins.FlavorVersion.MinecraftVersion).
+		Return(resource.MinecraftVersion{ServerFlavorID: flavorID}, nil)
+
 	mockServerClient.EXPECT().
-		CreateServer(mocky.Anything, ins.ID, image).
+		CreateMinigameServer(mocky.Anything, ins.ID, flavorID, ins.FlavorVersion.ImageID, mocky.Anything).
 		Return(serverID, nil)
 
 	mockInsRepo.EXPECT().
@@ -373,8 +392,8 @@ func TestCreateInstanceWorkerServerNotFound(t *testing.T) {
 		Return(nil)
 
 	mockServerClient.EXPECT().
-		GetServer(mocky.Anything, serverID).
-		Return(serverapi.Status{}, serverapi.ErrServerNotFound)
+		GetMinigameServer(mocky.Anything, serverID).
+		Return(serverapi.MinigameServer{}, serverapi.ErrServerNotFound)
 
 	mockInsRepo.EXPECT().
 		ApplyStatusReports(mocky.Anything, []resource.InstanceStatusReport{
@@ -388,11 +407,11 @@ func TestCreateInstanceWorkerServerNotFound(t *testing.T) {
 	w := worker.NewCreateInstanceWorker(
 		logger,
 		mockInsRepo,
+		mockChunkRepo,
 		mockServerClient,
 		worker.CreateInstanceWorkerConfig{
 			Timeout:             10 * time.Second,
 			StatusCheckInterval: 5 * time.Millisecond,
-			RegistryEndpoint:    registryEndpoint,
 		},
 	)
 
@@ -419,17 +438,21 @@ func TestCreateInstanceWorkerDeleteServerFailsStillCancelsJob(t *testing.T) {
 		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
 		mockInsRepo      = mock.NewMockInstanceRepository(t)
 		mockServerClient = mock.NewMockServerapiClient(t)
+		mockChunkRepo    = mock.NewMockChunkRepository(t)
 		ins              = fixture.Instance()
 		serverID         = "server-id"
-		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
 	)
 
 	mockInsRepo.EXPECT().
 		GetInstanceByID(mocky.Anything, ins.ID).
 		Return(ins, nil)
 
+	mockChunkRepo.EXPECT().
+		GetMinecraftVersionByVersion(mocky.Anything, ins.FlavorVersion.MinecraftVersion).
+		Return(resource.MinecraftVersion{ServerFlavorID: flavorID}, nil)
+
 	mockServerClient.EXPECT().
-		CreateServer(mocky.Anything, ins.ID, image).
+		CreateMinigameServer(mocky.Anything, ins.ID, flavorID, ins.FlavorVersion.ImageID, mocky.Anything).
 		Return(serverID, nil)
 
 	mockInsRepo.EXPECT().
@@ -437,13 +460,13 @@ func TestCreateInstanceWorkerDeleteServerFailsStillCancelsJob(t *testing.T) {
 		Return(nil)
 
 	mockServerClient.EXPECT().
-		GetServer(mocky.Anything, serverID).
-		Return(serverapi.Status{
+		GetMinigameServer(mocky.Anything, serverID).
+		Return(serverapi.MinigameServer{
 			State: serverapi.StateError,
 		}, nil)
 
 	mockServerClient.EXPECT().
-		DeleteServer(mocky.Anything, serverID).
+		DeleteMinigameServer(mocky.Anything, serverID).
 		Return(errors.New("delete failed"))
 
 	mockInsRepo.EXPECT().
@@ -458,11 +481,11 @@ func TestCreateInstanceWorkerDeleteServerFailsStillCancelsJob(t *testing.T) {
 	w := worker.NewCreateInstanceWorker(
 		logger,
 		mockInsRepo,
+		mockChunkRepo,
 		mockServerClient,
 		worker.CreateInstanceWorkerConfig{
 			Timeout:             10 * time.Second,
 			StatusCheckInterval: 5 * time.Millisecond,
-			RegistryEndpoint:    registryEndpoint,
 		},
 	)
 
@@ -488,8 +511,8 @@ func TestCreateInstanceWorkerRemovesInstanceWhenAttemptsExhausted(t *testing.T) 
 		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
 		mockInsRepo      = mock.NewMockInstanceRepository(t)
 		mockServerClient = mock.NewMockServerapiClient(t)
+		mockChunkRepo    = mock.NewMockChunkRepository(t)
 		ins              = fixture.Instance()
-		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
 		wantErr          = errors.New("create server failed")
 	)
 
@@ -497,8 +520,12 @@ func TestCreateInstanceWorkerRemovesInstanceWhenAttemptsExhausted(t *testing.T) 
 		GetInstanceByID(mocky.Anything, ins.ID).
 		Return(ins, nil)
 
+	mockChunkRepo.EXPECT().
+		GetMinecraftVersionByVersion(mocky.Anything, ins.FlavorVersion.MinecraftVersion).
+		Return(resource.MinecraftVersion{ServerFlavorID: flavorID}, nil)
+
 	mockServerClient.EXPECT().
-		CreateServer(mocky.Anything, ins.ID, image).
+		CreateMinigameServer(mocky.Anything, ins.ID, flavorID, ins.FlavorVersion.ImageID, mocky.Anything).
 		Return("", wantErr)
 
 	mockInsRepo.EXPECT().
@@ -513,11 +540,11 @@ func TestCreateInstanceWorkerRemovesInstanceWhenAttemptsExhausted(t *testing.T) 
 	w := worker.NewCreateInstanceWorker(
 		logger,
 		mockInsRepo,
+		mockChunkRepo,
 		mockServerClient,
 		worker.CreateInstanceWorkerConfig{
 			Timeout:             10 * time.Second,
 			StatusCheckInterval: 5 * time.Millisecond,
-			RegistryEndpoint:    registryEndpoint,
 		},
 	)
 
@@ -541,8 +568,8 @@ func TestCreateInstanceWorkerCreateServerFails(t *testing.T) {
 		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
 		mockInsRepo      = mock.NewMockInstanceRepository(t)
 		mockServerClient = mock.NewMockServerapiClient(t)
+		mockChunkRepo    = mock.NewMockChunkRepository(t)
 		ins              = fixture.Instance()
-		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
 		wantErr          = errors.New("create server failed")
 	)
 
@@ -550,18 +577,22 @@ func TestCreateInstanceWorkerCreateServerFails(t *testing.T) {
 		GetInstanceByID(mocky.Anything, ins.ID).
 		Return(ins, nil)
 
+	mockChunkRepo.EXPECT().
+		GetMinecraftVersionByVersion(mocky.Anything, ins.FlavorVersion.MinecraftVersion).
+		Return(resource.MinecraftVersion{ServerFlavorID: flavorID}, nil)
+
 	mockServerClient.EXPECT().
-		CreateServer(mocky.Anything, ins.ID, image).
+		CreateMinigameServer(mocky.Anything, ins.ID, flavorID, ins.FlavorVersion.ImageID, mocky.Anything).
 		Return("", wantErr)
 
 	w := worker.NewCreateInstanceWorker(
 		logger,
 		mockInsRepo,
+		mockChunkRepo,
 		mockServerClient,
 		worker.CreateInstanceWorkerConfig{
 			Timeout:             10 * time.Second,
 			StatusCheckInterval: 5 * time.Millisecond,
-			RegistryEndpoint:    registryEndpoint,
 		},
 	)
 
@@ -585,9 +616,9 @@ func TestCreateInstanceWorkerUpdateInstanceFails(t *testing.T) {
 		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
 		mockInsRepo      = mock.NewMockInstanceRepository(t)
 		mockServerClient = mock.NewMockServerapiClient(t)
+		mockChunkRepo    = mock.NewMockChunkRepository(t)
 		ins              = fixture.Instance()
 		serverID         = "server-id"
-		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
 		port             = uint16(25565)
 		wantErr          = errors.New("update instance failed")
 	)
@@ -596,8 +627,12 @@ func TestCreateInstanceWorkerUpdateInstanceFails(t *testing.T) {
 		GetInstanceByID(mocky.Anything, ins.ID).
 		Return(ins, nil)
 
+	mockChunkRepo.EXPECT().
+		GetMinecraftVersionByVersion(mocky.Anything, ins.FlavorVersion.MinecraftVersion).
+		Return(resource.MinecraftVersion{ServerFlavorID: flavorID}, nil)
+
 	mockServerClient.EXPECT().
-		CreateServer(mocky.Anything, ins.ID, image).
+		CreateMinigameServer(mocky.Anything, ins.ID, flavorID, ins.FlavorVersion.ImageID, mocky.Anything).
 		Return(serverID, nil)
 
 	mockInsRepo.EXPECT().
@@ -605,8 +640,8 @@ func TestCreateInstanceWorkerUpdateInstanceFails(t *testing.T) {
 		Return(nil)
 
 	mockServerClient.EXPECT().
-		GetServer(mocky.Anything, serverID).
-		Return(serverapi.Status{
+		GetMinigameServer(mocky.Anything, serverID).
+		Return(serverapi.MinigameServer{
 			State: serverapi.StateRunning,
 			Network: &serverapi.Network{
 				Address: "10.0.0.1",
@@ -621,11 +656,11 @@ func TestCreateInstanceWorkerUpdateInstanceFails(t *testing.T) {
 	w := worker.NewCreateInstanceWorker(
 		logger,
 		mockInsRepo,
+		mockChunkRepo,
 		mockServerClient,
 		worker.CreateInstanceWorkerConfig{
 			Timeout:             10 * time.Second,
 			StatusCheckInterval: 5 * time.Millisecond,
-			RegistryEndpoint:    registryEndpoint,
 		},
 	)
 
@@ -649,9 +684,9 @@ func TestCreateInstanceWorkerUpdateInstanceServerIDFails(t *testing.T) {
 		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
 		mockInsRepo      = mock.NewMockInstanceRepository(t)
 		mockServerClient = mock.NewMockServerapiClient(t)
+		mockChunkRepo    = mock.NewMockChunkRepository(t)
 		ins              = fixture.Instance()
 		serverID         = "server-id"
-		image            = fmt.Sprintf("%s/%s:base", registryEndpoint, ins.FlavorVersion.ID)
 		wantErr          = errors.New("update instance server id failed")
 	)
 
@@ -659,8 +694,12 @@ func TestCreateInstanceWorkerUpdateInstanceServerIDFails(t *testing.T) {
 		GetInstanceByID(mocky.Anything, ins.ID).
 		Return(ins, nil)
 
+	mockChunkRepo.EXPECT().
+		GetMinecraftVersionByVersion(mocky.Anything, ins.FlavorVersion.MinecraftVersion).
+		Return(resource.MinecraftVersion{ServerFlavorID: flavorID}, nil)
+
 	mockServerClient.EXPECT().
-		CreateServer(mocky.Anything, ins.ID, image).
+		CreateMinigameServer(mocky.Anything, ins.ID, flavorID, ins.FlavorVersion.ImageID, mocky.Anything).
 		Return(serverID, nil)
 
 	mockInsRepo.EXPECT().
@@ -670,11 +709,11 @@ func TestCreateInstanceWorkerUpdateInstanceServerIDFails(t *testing.T) {
 	w := worker.NewCreateInstanceWorker(
 		logger,
 		mockInsRepo,
+		mockChunkRepo,
 		mockServerClient,
 		worker.CreateInstanceWorkerConfig{
 			Timeout:             10 * time.Second,
 			StatusCheckInterval: 5 * time.Millisecond,
-			RegistryEndpoint:    registryEndpoint,
 		},
 	)
 
@@ -701,6 +740,7 @@ func TestCreateInstanceWorkerServerAlreadyExists(t *testing.T) {
 		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
 		mockInsRepo      = mock.NewMockInstanceRepository(t)
 		mockServerClient = mock.NewMockServerapiClient(t)
+		mockChunkRepo    = mock.NewMockChunkRepository(t)
 		serverID         = "server-id"
 		port             = uint16(25565)
 		ins              = fixture.Instance(func(i *resource.Instance) {
@@ -713,8 +753,8 @@ func TestCreateInstanceWorkerServerAlreadyExists(t *testing.T) {
 		Return(ins, nil)
 
 	mockServerClient.EXPECT().
-		GetServer(mocky.Anything, serverID).
-		Return(serverapi.Status{
+		GetMinigameServer(mocky.Anything, serverID).
+		Return(serverapi.MinigameServer{
 			State: serverapi.StateRunning,
 			Network: &serverapi.Network{
 				Address: "10.0.0.1",
@@ -739,11 +779,11 @@ func TestCreateInstanceWorkerServerAlreadyExists(t *testing.T) {
 	w := worker.NewCreateInstanceWorker(
 		logger,
 		mockInsRepo,
+		mockChunkRepo,
 		mockServerClient,
 		worker.CreateInstanceWorkerConfig{
 			Timeout:             10 * time.Second,
 			StatusCheckInterval: 5 * time.Millisecond,
-			RegistryEndpoint:    registryEndpoint,
 		},
 	)
 
@@ -767,6 +807,7 @@ func TestCreateInstanceWorkerInstanceNotFound(t *testing.T) {
 		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
 		mockInsRepo      = mock.NewMockInstanceRepository(t)
 		mockServerClient = mock.NewMockServerapiClient(t)
+		mockChunkRepo    = mock.NewMockChunkRepository(t)
 		ins              = fixture.Instance()
 		wantErr          = errors.New("instance not found")
 	)
@@ -778,11 +819,11 @@ func TestCreateInstanceWorkerInstanceNotFound(t *testing.T) {
 	w := worker.NewCreateInstanceWorker(
 		logger,
 		mockInsRepo,
+		mockChunkRepo,
 		mockServerClient,
 		worker.CreateInstanceWorkerConfig{
 			Timeout:             10 * time.Second,
 			StatusCheckInterval: 5 * time.Millisecond,
-			RegistryEndpoint:    registryEndpoint,
 		},
 	)
 
@@ -806,16 +847,17 @@ func TestCreateInstanceWorkerInvalidArgs(t *testing.T) {
 		logger           = slog.New(slog.NewTextHandler(os.Stdout, nil))
 		mockInsRepo      = mock.NewMockInstanceRepository(t)
 		mockServerClient = mock.NewMockServerapiClient(t)
+		mockChunkRepo    = mock.NewMockChunkRepository(t)
 	)
 
 	w := worker.NewCreateInstanceWorker(
 		logger,
 		mockInsRepo,
+		mockChunkRepo,
 		mockServerClient,
 		worker.CreateInstanceWorkerConfig{
 			Timeout:             10 * time.Second,
 			StatusCheckInterval: 5 * time.Millisecond,
-			RegistryEndpoint:    registryEndpoint,
 		},
 	)
 

@@ -153,6 +153,11 @@ UPDATE flavor_versions SET
     presigned_url = $2
 WHERE id = $3;
 
+-- name: UpdateFlavorVersionImageID :exec
+UPDATE flavor_versions SET
+    image_id = $1
+WHERE id = $2;
+
 -- name: ChunkOwnerByFlavorID :one
 SELECT u.* FROM users u
     JOIN flavors f ON f.id = $1
